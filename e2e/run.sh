@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+#
+# End-to-end test driver.
+#
+#   1. creates the docker network and starts the whole stack
+#   2. waits until the Iceberg REST server serves the `foo` catalog
+#   3. runs the REST level checks (e2e/rest_e2e.py)
+#   4. runs the Flink multi catalog test (e2e/flink/flink_e2e.sql), a port of
+#      flink-coding/src/main/scala/sample/IcebergRestCatalogMultiSupport.scala
+#   5. runs the Spark test (e2e/spark/spark_e2e.py), a port of
+#      spark-scala-example/src/main/scala/sample/IcebergRestMultiSupportSimple.scala
+#   6. verifies that every catalog wrote its data into its own object store
+#   7. tears the stack down again
+#
+# Every suite runs even when a previous one failed, the exit code tells whether
+# all of them succeeded.
+#
+# Env:
+#   REST_URI             default http://localhost:29001/iceberg
+#   FOO_S3_ENDPOINT      default http://localhost:9000   (host port of foo-silo)
+#   BAR_S3_ENDPOINT      default http://localhost:9200   (host port of bar-silo)
+#   S3_ACCESS_KEY_ID     the service account key of the compose stack, taken from .env
+#   S3_SECRET_ACCESS_KEY the service account secret of the compose stack, taken from .env
+#   KEEP_STACK=1         keep the stack running after the test
+#   SKIP_SPARK=1         skip the Spark test
+#   SKIP_FLINK=1         skip the Flink test
+
+set -uo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT_DIR}"
+
+# the credentials of the stack, they are in .env (see .env.example)
+if [ -f "${ROOT_DIR}/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "${ROOT_DIR}/.env"
+  set +a
+fi
+
+REST_URI="${REST_URI:-http://localhost:29001/iceberg}"
+FOO_S3_ENDPOINT="${FOO_S3_ENDPOINT:-http://localhost:9000}"
+BAR_S3_ENDPOINT="${BAR_S3_ENDPOINT:-http://localhost:9200}"
+KEEP_STACK="${KEEP_STACK:-0}"
+SKIP_SPARK="${SKIP_SPARK:-0}"
+SKIP_FLINK="${SKIP_FLINK:-0}"
+
+MC_IMAGE="${MC_IMAGE:-docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z}"
+FLINK_IMAGE="${FLINK_IMAGE:-apache/flink:1.20-scala_2.12-java17}"
+
+ICEBERG_VERSION="${ICEBERG_VERSION:-1.9.2}"
+ICEBERG_SPARK_SCALA="${ICEBERG_SPARK_SCALA:-3.5_2.12}"
+LOG_DIR="${LOG_DIR:-${ROOT_DIR}/e2e/logs}"
+
+export REST_URI FOO_S3_ENDPOINT BAR_S3_ENDPOINT S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
+
+if [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; then
+  echo "S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not set." >&2
+  echo "Copy .env.example to .env before running the test." >&2
+  exit 1
+fi
+
+if docker compose version > /dev/null 2>&1; then
+  COMPOSE=(docker compose -f "${ROOT_DIR}/docker-compose.yml")
+elif command -v docker-compose > /dev/null 2>&1; then
+  COMPOSE=(docker-compose -f "${ROOT_DIR}/docker-compose.yml")
+else
+  echo "docker compose is required to run the end-to-end test" >&2
+  exit 1
+fi
+
+cleanup() {
+  local code=$?
+  # Collect the container logs before the stack is removed, they are the only
+  # diagnostic information when something goes wrong.
+  mkdir -p "${LOG_DIR}"
+  "${COMPOSE[@]}" logs --no-color --timestamps > "${LOG_DIR}/compose.log" 2>&1 || true
+  "${COMPOSE[@]}" ps -a > "${LOG_DIR}/compose-ps.log" 2>&1 || true
+
+  if [ "${KEEP_STACK}" != "1" ]; then
+    echo "==> tearing the stack down"
+    "${COMPOSE[@]}" down --volumes --remove-orphans > /dev/null 2>&1 || true
+  else
+    echo "==> keeping the stack up (KEEP_STACK=1)"
+  fi
+  exit "${code}"
+}
+trap cleanup EXIT
+
+failures=()
+
+run_step() {
+  local name="$1"
+  shift
+  echo
+  echo "================================================================"
+  echo "==> ${name}"
+  echo "================================================================"
+  if "$@"; then
+    echo "--- [PASS] ${name}"
+  else
+    echo "--- [FAIL] ${name}"
+    failures+=("${name}")
+  fi
+}
+
+download_jar() {
+  # download_jar <group/path> <artifact> <version> <target file>
+  local path="$1" artifact="$2" version="$3" target="$4"
+  if [ -s "${target}" ]; then
+    return 0
+  fi
+  echo "    downloading ${artifact}-${version}.jar"
+  curl -fsSL -o "${target}" \
+    "https://repo.maven.apache.org/maven2/${path}/${artifact}/${version}/${artifact}-${version}.jar"
+}
+
+# --------------------------------------------------------------------------------------
+# test suites
+# --------------------------------------------------------------------------------------
+
+spark_test() {
+  local jar_dir="$1"
+  local jar="${jar_dir}/iceberg-spark-runtime-${ICEBERG_SPARK_SCALA}-${ICEBERG_VERSION}.jar"
+  download_jar "org/apache/iceberg" "iceberg-spark-runtime-${ICEBERG_SPARK_SCALA}" \
+    "${ICEBERG_VERSION}" "${jar}" || return 1
+
+  spark-submit \
+    --master "local[2]" \
+    --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
+    --jars "${jar}" \
+    e2e/spark/spark_e2e.py
+}
+
+# flink_sql <jar_dir> <sql file> <expected output>...
+# Runs a Flink SQL script inside the SQL client of the Flink docker image and
+# asserts that every expected marker shows up in its output. The script holds
+# ${...} placeholders for the credentials, they are replaced in a copy.
+flink_sql() {
+  local jar_dir="$1" sql_file="$2"
+  shift 2
+
+  download_jar "org/apache/iceberg" "iceberg-flink-runtime-1.20" \
+    "${ICEBERG_VERSION}" "${jar_dir}/iceberg-flink-runtime.jar" || return 1
+  download_jar "org/apache/iceberg" "iceberg-aws-bundle" \
+    "${ICEBERG_VERSION}" "${jar_dir}/iceberg-aws-bundle.jar" || return 1
+
+  local rendered="${jar_dir}/$(basename "${sql_file}")"
+  sed -e "s|\${S3_ACCESS_KEY_ID}|${S3_ACCESS_KEY_ID}|g" \
+      -e "s|\${S3_SECRET_ACCESS_KEY}|${S3_SECRET_ACCESS_KEY}|g" \
+      "${sql_file}" > "${rendered}" || return 1
+
+  local args=(run --rm --network iceberg_net
+    -v "${rendered}:/tmp/e2e.sql:ro"
+    -v "${jar_dir}/iceberg-flink-runtime.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro"
+    -v "${jar_dir}/iceberg-aws-bundle.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro"
+    "${FLINK_IMAGE}" sql-client -f /tmp/e2e.sql)
+
+  local output rc
+  output="$(docker "${args[@]}" 2>&1)"
+  rc=$?
+  echo "${output}"
+  if [ "${rc}" != "0" ]; then
+    echo "the Flink SQL client failed" >&2
+    return 1
+  fi
+
+  local expected
+  for expected in "$@"; do
+    if ! echo "${output}" | grep -q "${expected}"; then
+      echo "the Flink result does not contain '${expected}'" >&2
+      return 1
+    fi
+  done
+}
+
+flink_multi_catalog_test() {
+  local jar_dir="$1"
+  flink_sql "${jar_dir}" "${ROOT_DIR}/e2e/flink/flink_e2e.sql" \
+    "E2E_JOIN_ROWS=1" "bar_data_10" || return 1
+
+  # the tables the Flink job wrote must be visible through the REST API
+  curl -sf "${REST_URI}/v1/foo/namespaces/e2e/tables/foo_table" > /dev/null || {
+    echo "the table written by Flink is not visible in the foo catalog" >&2
+    return 1
+  }
+  curl -sf "${REST_URI}/v1/bar/namespaces/e2e/tables/bar_table" > /dev/null || {
+    echo "the table written by Flink is not visible in the bar catalog" >&2
+    return 1
+  }
+}
+
+object_store_test() {
+  mc_ls() {
+    # mc_ls <alias> <host>
+    docker run --rm --network iceberg_net \
+      -e "MC_HOST_$1=http://minioadmin:minioadmin@$2:9000" \
+      "${MC_IMAGE}" ls --recursive "$1/warehouse" 2>/dev/null || true
+  }
+
+  local foo_objects bar_objects
+  foo_objects="$(mc_ls foo foo-silo)"
+  bar_objects="$(mc_ls bar bar-silo)"
+
+  if ! echo "${foo_objects}" | grep -q "t_foo"; then
+    echo "the data of the foo catalog is missing in foo-silo" >&2
+    return 1
+  fi
+  if ! echo "${bar_objects}" | grep -q "t_bar"; then
+    echo "the data of the bar catalog is missing in bar-silo" >&2
+    return 1
+  fi
+  if echo "${foo_objects}" | grep -q "t_bar"; then
+    echo "the data of the bar catalog leaked into foo-silo" >&2
+    return 1
+  fi
+  if echo "${bar_objects}" | grep -q "t_foo"; then
+    echo "the data of the foo catalog leaked into bar-silo" >&2
+    return 1
+  fi
+  echo "  ok   - every catalog wrote into its own object store"
+}
+
+# --------------------------------------------------------------------------------------
+# main
+# --------------------------------------------------------------------------------------
+
+echo "==> creating the iceberg_net network"
+docker network inspect iceberg_net > /dev/null 2>&1 ||
+  docker network create --subnet 172.222.0.0/16 --gateway 172.222.0.1 iceberg_net
+
+echo "==> starting the stack"
+"${COMPOSE[@]}" up -d --remove-orphans
+
+echo "==> waiting for the Iceberg REST server"
+ready=0
+for _ in $(seq 1 120); do
+  if curl -sf "${REST_URI}/v1/config?warehouse=foo" > /dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 2
+done
+if [ "${ready}" != "1" ]; then
+  echo "the Iceberg REST server did not become ready" >&2
+  "${COMPOSE[@]}" logs --no-color --tail 200 gravitino-iceberg-rest >&2 || true
+  exit 1
+fi
+
+jar_dir="$(mktemp -d)"
+
+run_step "REST end-to-end checks" python3 e2e/rest_e2e.py
+
+# The Flink test runs first: the Spark sample joins the tables that the Flink job
+# created, so the Spark test can run the join of the sample over them.
+if [ "${SKIP_FLINK}" = "1" ]; then
+  echo "==> skipping the Flink end-to-end test (SKIP_FLINK=1)"
+else
+  run_step "Flink multi catalog end-to-end test" flink_multi_catalog_test "${jar_dir}"
+fi
+
+spark_ran=0
+if [ "${SKIP_SPARK}" = "1" ]; then
+  echo "==> skipping the Spark end-to-end test (SKIP_SPARK=1)"
+elif ! command -v spark-submit > /dev/null 2>&1; then
+  echo "==> skipping the Spark end-to-end test (spark-submit not found)"
+else
+  run_step "Spark end-to-end test" spark_test "${jar_dir}"
+  spark_ran=1
+fi
+
+if [ "${spark_ran}" = "1" ]; then
+  run_step "object store isolation" object_store_test
+fi
+
+echo
+echo "================================================================"
+if [ "${#failures[@]}" -gt 0 ]; then
+  echo "FAILED: ${#failures[@]} test suite(s) failed:"
+  for failure in "${failures[@]}"; do
+    echo "  - ${failure}"
+  done
+  exit 1
+fi
+echo "PASSED: all end-to-end tests succeeded"
