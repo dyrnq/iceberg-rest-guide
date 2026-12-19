@@ -59,7 +59,7 @@ maven_mirrors=(
   "https://maven.aliyun.com/repository/public"
 )
 
-ICEBERG_VERSION="${ICEBERG_VERSION:-1.9.2}"
+ICEBERG_VERSION="${ICEBERG_VERSION:-1.11.0}"
 ICEBERG_SPARK_SCALA="${ICEBERG_SPARK_SCALA:-3.5_2.12}"
 # The Iceberg catalog of Flink builds a Hadoop configuration, the Flink image
 # only has the shaded Hadoop, so the real classes have to be added.
@@ -67,6 +67,7 @@ HADOOP_VERSION="${HADOOP_VERSION:-3.3.6}"
 LOG_DIR="${LOG_DIR:-${ROOT_DIR}/e2e/logs}"
 
 export REST_URI FOO_S3_ENDPOINT BAR_S3_ENDPOINT S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
+export ICEBERG_VERSION HADOOP_VERSION FLINK_IMAGE
 
 if [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; then
   echo "S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not set." >&2
