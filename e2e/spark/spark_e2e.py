@@ -111,27 +111,26 @@ def join_across_catalogs(spark):
 
     joined = spark.sql(
         f"""
-        SELECT CONCAT('E2E_SPARK_JOIN_ROWS=', CAST(COUNT(*) AS STRING)) AS marker,
-               bar.id AS bar_id, bar.data AS bar_data, bar.foo_id AS foo_id,
+        SELECT bar.id AS bar_id, bar.data AS bar_data, bar.foo_id AS foo_id,
                foo.id AS joined_foo_id, foo.data AS joined_foo_data
         FROM {BAR_TABLE} AS bar, {FOO_TABLE} AS foo
         WHERE bar.foo_id = foo.id
         """
     ).collect()
 
-    value = joined[0]["marker"] if joined else "<no row>"
-    check(value == "E2E_SPARK_JOIN_ROWS=1",
-          f"the join across the two catalogs returns one row ({value})",
-          f"got {value}")
+    marker = f"E2E_SPARK_JOIN_ROWS={len(joined)}"
+    check(marker == "E2E_SPARK_JOIN_ROWS=1",
+          f"the join across the two catalogs returns one row ({marker})",
+          f"got {marker}")
 
     if joined:
         row = joined[0]
         check(row["bar_data"] == "bar_data_10" and row["joined_foo_data"] == "data1",
               "the joined row carries the data of both catalogs",
               f"got {row}")
-        print(f"  info - the joined row: id={row['bar_id']}, "
-              f"data={row['bar_data']}, foo_id={row['foo_id']}, "
-              f"foo.id={row['joined_foo_id']}, foo.data={row['joined_foo_data']}",
+        print(f"  info - {marker}: id={row['bar_id']}, data={row['bar_data']}, "
+              f"foo_id={row['foo_id']}, foo.id={row['joined_foo_id']}, "
+              f"foo.data={row['joined_foo_data']}",
               flush=True)
 
 
