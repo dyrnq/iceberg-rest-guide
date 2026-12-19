@@ -220,6 +220,7 @@ flink_sql() {
 
   local args=(run --rm --network iceberg_net
     -v "${rendered}:/tmp/e2e.sql:ro"
+    -v "${ROOT_DIR}/e2e/flink/log4j2.properties:/opt/flink/conf/log4j2.properties:ro"
     -v "${jar_dir}/iceberg-flink-runtime.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro"
     -v "${jar_dir}/iceberg-aws-bundle.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro"
     -v "${jar_dir}/hadoop-client-runtime.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro"
