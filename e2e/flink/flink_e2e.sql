@@ -14,7 +14,7 @@ CREATE CATALOG foo_rest_catalog WITH (
   'prefix' = 'foo',
   'io-impl' = 'org.apache.iceberg.aws.s3.S3FileIO',
   's3.endpoint' = 'http://foo-silo:9000',
-  's3.path.style.access' = 'true',
+  's3.path-style-access' = 'true',
   'client.region' = 'us-east-1',
   's3.access-key-id' = '${S3_ACCESS_KEY_ID}',
   's3.secret-access-key' = '${S3_SECRET_ACCESS_KEY}'
@@ -27,7 +27,7 @@ CREATE CATALOG bar_rest_catalog WITH (
   'prefix' = 'bar',
   'io-impl' = 'org.apache.iceberg.aws.s3.S3FileIO',
   's3.endpoint' = 'http://bar-silo:9000',
-  's3.path.style.access' = 'true',
+  's3.path-style-access' = 'true',
   'client.region' = 'us-east-1',
   's3.access-key-id' = '${S3_ACCESS_KEY_ID}',
   's3.secret-access-key' = '${S3_SECRET_ACCESS_KEY}'
