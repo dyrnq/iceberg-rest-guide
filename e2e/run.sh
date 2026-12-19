@@ -227,19 +227,21 @@ object_store_test() {
   foo_objects="$(mc_ls foo foo-silo)"
   bar_objects="$(mc_ls bar bar-silo)"
 
-  if ! echo "${foo_objects}" | grep -q "t_foo"; then
+  # The REST test writes e2e_table_foo into the foo catalog and e2e_table_bar into
+  # the bar one, the data of a catalog must not show up in the other object store.
+  if ! echo "${foo_objects}" | grep -q "e2e_table_foo"; then
     echo "the data of the foo catalog is missing in foo-silo" >&2
     return 1
   fi
-  if ! echo "${bar_objects}" | grep -q "t_bar"; then
+  if ! echo "${bar_objects}" | grep -q "e2e_table_bar"; then
     echo "the data of the bar catalog is missing in bar-silo" >&2
     return 1
   fi
-  if echo "${foo_objects}" | grep -q "t_bar"; then
+  if echo "${foo_objects}" | grep -q "e2e_table_bar"; then
     echo "the data of the bar catalog leaked into foo-silo" >&2
     return 1
   fi
-  if echo "${bar_objects}" | grep -q "t_foo"; then
+  if echo "${bar_objects}" | grep -q "e2e_table_foo"; then
     echo "the data of the foo catalog leaked into bar-silo" >&2
     return 1
   fi
@@ -284,17 +286,13 @@ else
   run_step "Flink multi catalog end-to-end test" flink_multi_catalog_test "${jar_dir}"
 fi
 
-spark_ran=0
 if [ "${SKIP_SPARK}" = "1" ]; then
   echo "==> skipping the Spark end-to-end test (SKIP_SPARK=1)"
 else
   run_step "Spark end-to-end test" spark_test "${jar_dir}"
-  spark_ran=1
 fi
 
-if [ "${spark_ran}" = "1" ]; then
-  run_step "object store isolation" object_store_test
-fi
+run_step "object store isolation" object_store_test
 
 echo
 echo "================================================================"

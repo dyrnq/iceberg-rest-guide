@@ -24,7 +24,9 @@ import urllib.request
 REST_URI = os.environ.get("REST_URI", "http://localhost:29001/iceberg").rstrip("/")
 CATALOGS = ("foo", "bar")
 NAMESPACE = "e2e_db"
-TABLE = "e2e_table"
+# every catalog gets its own table name, so the object store check can tell
+# the data of the catalogs apart
+TABLE = "e2e_table_{catalog}"
 
 FAILURES = []
 
@@ -131,23 +133,25 @@ def test_namespace_and_table():
               f"[{catalog}] namespace '{NAMESPACE}' is listed",
               f"got {status} {listed}")
 
+        table = TABLE.format(catalog=catalog)
+
         # drop a table of a previous run first, so the test can be repeated
-        request("DELETE", f"/v1/{catalog}/namespaces/{NAMESPACE}/tables/{TABLE}")
+        request("DELETE", f"/v1/{catalog}/namespaces/{NAMESPACE}/tables/{table}")
 
         status, payload = request("POST", f"/v1/{catalog}/namespaces/{NAMESPACE}/tables",
-                                  table_request(TABLE))
+                                  table_request(table))
         check(status == 200,
-              f"[{catalog}] create table '{TABLE}'",
+              f"[{catalog}] create table '{table}'",
               f"got {status} {payload}")
 
         status, payload = request("GET", f"/v1/{catalog}/namespaces/{NAMESPACE}/tables")
         names = [t.get("name") for t in payload.get("identifiers", [])] if status == 200 else []
-        check(status == 200 and TABLE in names,
-              f"[{catalog}] table '{TABLE}' is listed",
+        check(status == 200 and table in names,
+              f"[{catalog}] table '{table}' is listed",
               f"got {status} {names}")
 
-        status, payload = request("GET", f"/v1/{catalog}/namespaces/{NAMESPACE}/tables/{TABLE}")
-        check(status == 200, f"[{catalog}] load table '{TABLE}'", f"got {status}")
+        status, payload = request("GET", f"/v1/{catalog}/namespaces/{NAMESPACE}/tables/{table}")
+        check(status == 200, f"[{catalog}] load table '{table}'", f"got {status}")
         if status == 200:
             location = payload.get("metadata-location", "")
             check(location.startswith("s3://warehouse/"),
@@ -159,7 +163,8 @@ def test_isolation():
     """A table of one catalog must not be visible in the other one."""
     print("catalog isolation")
     for owner, other in (("foo", "bar"), ("bar", "foo")):
-        status, _ = request("GET", f"/v1/{other}/namespaces/{NAMESPACE}/tables/{TABLE}")
+        table = TABLE.format(catalog=owner)
+        status, _ = request("GET", f"/v1/{other}/namespaces/{NAMESPACE}/tables/{table}")
         check(status == 404,
               f"the table of '{owner}' is not visible in '{other}'",
               f"got {status}")
@@ -169,7 +174,8 @@ def cleanup():
     """Drop what the test created, so the script can be run repeatedly."""
     print("cleanup")
     for catalog in CATALOGS:
-        request("DELETE", f"/v1/{catalog}/namespaces/{NAMESPACE}/tables/{TABLE}")
+        table = TABLE.format(catalog=catalog)
+        request("DELETE", f"/v1/{catalog}/namespaces/{NAMESPACE}/tables/{table}")
         status, _ = request("DELETE", f"/v1/{catalog}/namespaces/{NAMESPACE}")
         check(status in (200, 204, 404),
               f"[{catalog}] drop namespace '{NAMESPACE}'",
