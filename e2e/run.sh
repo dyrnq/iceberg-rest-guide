@@ -160,14 +160,18 @@ download_jar() {
 spark_test() {
   local jar_dir="$1"
   local jar="${jar_dir}/iceberg-spark-runtime-${ICEBERG_SPARK_SCALA}-${ICEBERG_VERSION}.jar"
+  local aws_jar="${jar_dir}/iceberg-aws-bundle-${ICEBERG_VERSION}.jar"
   download_jar "org/apache/iceberg" "iceberg-spark-runtime-${ICEBERG_SPARK_SCALA}" \
     "${ICEBERG_VERSION}" "${jar}" || return 1
+  # the Spark runtime has no AWS SDK, the bundle brings it
+  download_jar "org/apache/iceberg" "iceberg-aws-bundle" \
+    "${ICEBERG_VERSION}" "${aws_jar}" || return 1
 
   if command -v spark-submit > /dev/null 2>&1; then
     spark-submit \
       --master "local[2]" \
       --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
-      --jars "${jar}" \
+      --jars "${jar},${aws_jar}" \
       e2e/spark/spark_e2e.py
     return
   fi
@@ -177,6 +181,7 @@ spark_test() {
   echo "    spark-submit not found, running the job in the ${SPARK_IMAGE} image"
   docker run --rm --network iceberg_net \
     -v "${jar}:/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+    -v "${aws_jar}:/opt/spark/jars/iceberg-aws-bundle.jar:ro" \
     -v "${ROOT_DIR}/e2e/spark/spark_e2e.py:/opt/spark/work-dir/spark_e2e.py:ro" \
     -e REST_URI="${CONTAINER_REST_URI}" \
     -e FOO_S3_ENDPOINT="http://foo-silo:9000" \
@@ -187,7 +192,7 @@ spark_test() {
     /opt/spark/bin/spark-submit \
     --master "local[2]" \
     --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
-    --jars /opt/spark/jars/iceberg-spark-runtime.jar \
+    --jars /opt/spark/jars/iceberg-spark-runtime.jar,/opt/spark/jars/iceberg-aws-bundle.jar \
     /opt/spark/work-dir/spark_e2e.py
 }
 
@@ -203,6 +208,8 @@ flink_sql() {
     "${ICEBERG_VERSION}" "${jar_dir}/iceberg-flink-runtime.jar" || return 1
   download_jar "org/apache/iceberg" "iceberg-aws-bundle" \
     "${ICEBERG_VERSION}" "${jar_dir}/iceberg-aws-bundle.jar" || return 1
+  download_jar "org/apache/hadoop" "hadoop-common" \
+    "${HADOOP_VERSION}" "${jar_dir}/hadoop-common.jar" || return 1
   download_jar "org/apache/hadoop" "hadoop-client-runtime" \
     "${HADOOP_VERSION}" "${jar_dir}/hadoop-client-runtime.jar" || return 1
 
@@ -216,6 +223,7 @@ flink_sql() {
     -v "${jar_dir}/iceberg-flink-runtime.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro"
     -v "${jar_dir}/iceberg-aws-bundle.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro"
     -v "${jar_dir}/hadoop-client-runtime.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro"
+    -v "${jar_dir}/hadoop-common.jar:/opt/flink/lib/hadoop-common.jar:ro"
     "${FLINK_IMAGE}" /opt/flink/bin/sql-client.sh -f /tmp/e2e.sql)
 
   local output rc
