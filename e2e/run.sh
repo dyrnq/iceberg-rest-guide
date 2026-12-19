@@ -47,6 +47,10 @@ SKIP_FLINK="${SKIP_FLINK:-0}"
 
 MC_IMAGE="${MC_IMAGE:-docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z}"
 FLINK_IMAGE="${FLINK_IMAGE:-apache/flink:1.20-scala_2.12-java17}"
+SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:3.5.9-scala2.12-java17-ubuntu}"
+
+# the addresses the clients use inside the compose network
+CONTAINER_REST_URI="${CONTAINER_REST_URI:-http://gravitino-iceberg-rest:9001/iceberg}"
 
 ICEBERG_VERSION="${ICEBERG_VERSION:-1.9.2}"
 ICEBERG_SPARK_SCALA="${ICEBERG_SPARK_SCALA:-3.5_2.12}"
@@ -125,11 +129,32 @@ spark_test() {
   download_jar "org/apache/iceberg" "iceberg-spark-runtime-${ICEBERG_SPARK_SCALA}" \
     "${ICEBERG_VERSION}" "${jar}" || return 1
 
-  spark-submit \
+  if command -v spark-submit > /dev/null 2>&1; then
+    spark-submit \
+      --master "local[2]" \
+      --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
+      --jars "${jar}" \
+      e2e/spark/spark_e2e.py
+    return
+  fi
+
+  # No local Spark: the job runs in the Spark image instead. It is on the compose
+  # network, so it reaches the server and the object stores by their service names.
+  echo "    spark-submit not found, running the job in the ${SPARK_IMAGE} image"
+  docker run --rm --network iceberg_net \
+    -v "${jar}:/opt/spark/jars/iceberg-spark-runtime.jar:ro" \
+    -v "${ROOT_DIR}/e2e/spark/spark_e2e.py:/opt/spark/work-dir/spark_e2e.py:ro" \
+    -e REST_URI="${CONTAINER_REST_URI}" \
+    -e FOO_S3_ENDPOINT="http://foo-silo:9000" \
+    -e BAR_S3_ENDPOINT="http://bar-silo:9000" \
+    -e S3_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID}" \
+    -e S3_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY}" \
+    "${SPARK_IMAGE}" \
+    spark-submit \
     --master "local[2]" \
     --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
-    --jars "${jar}" \
-    e2e/spark/spark_e2e.py
+    --jars /opt/spark/jars/iceberg-spark-runtime.jar \
+    /opt/spark/work-dir/spark_e2e.py
 }
 
 # flink_sql <jar_dir> <sql file> <expected output>...
@@ -262,8 +287,6 @@ fi
 spark_ran=0
 if [ "${SKIP_SPARK}" = "1" ]; then
   echo "==> skipping the Spark end-to-end test (SKIP_SPARK=1)"
-elif ! command -v spark-submit > /dev/null 2>&1; then
-  echo "==> skipping the Spark end-to-end test (spark-submit not found)"
 else
   run_step "Spark end-to-end test" spark_test "${jar_dir}"
   spark_ran=1
