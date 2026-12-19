@@ -24,10 +24,12 @@ BAR_S3_ENDPOINT = os.environ.get("BAR_S3_ENDPOINT", "http://localhost:9200")
 ACCESS_KEY = os.environ.get("S3_ACCESS_KEY_ID", "")
 SECRET_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "")
 
-# the tables this test writes itself, it does not depend on the Flink job
-NAMESPACE = "e2e_spark"
-FOO_TABLE = f"foo_rest_catalog.{NAMESPACE}.t_foo"
-BAR_TABLE = f"bar_rest_catalog.{NAMESPACE}.t_bar"
+# the databases and tables of the sample: the foo catalog has the database foo
+# with the table foo_table, the bar catalog the database bar with bar_table
+FOO_DB = "foo"
+BAR_DB = "bar"
+FOO_TABLE = "foo_rest_catalog.foo.foo_table"
+BAR_TABLE = "bar_rest_catalog.bar.bar_table"
 
 FAILURES = []
 
@@ -77,22 +79,23 @@ def show_catalogs(spark):
 def write_and_read(spark):
     """Write a row into a table of both catalogs and read them back."""
     print("writing and reading the data", flush=True)
-    for catalog in ("foo_rest_catalog", "bar_rest_catalog"):
-        for table in ("t_foo", "t_bar"):
-            spark.sql(f"DROP TABLE IF EXISTS {catalog}.{NAMESPACE}.{table}")
-        spark.sql(f"DROP NAMESPACE IF EXISTS {catalog}.{NAMESPACE}")
-        spark.sql(f"CREATE NAMESPACE {catalog}.{NAMESPACE}")
+    for catalog, database in (("foo_rest_catalog", FOO_DB), ("bar_rest_catalog", BAR_DB)):
+        spark.sql(f"DROP TABLE IF EXISTS {catalog}.{database}.foo_table")
+        spark.sql(f"DROP TABLE IF EXISTS {catalog}.{database}.bar_table")
+        spark.sql(f"DROP NAMESPACE IF EXISTS {catalog}.{database}")
+        spark.sql(f"CREATE NAMESPACE {catalog}.{database}")
 
     # same schema as the sample: the bar table references the foo table
     spark.sql(f"CREATE TABLE {FOO_TABLE} (id BIGINT, data STRING) USING iceberg")
     spark.sql(f"CREATE TABLE {BAR_TABLE} (id BIGINT, data STRING, foo_id BIGINT) USING iceberg")
 
     spark.sql(f"INSERT INTO {FOO_TABLE} VALUES (1, 'data1')")
+    spark.sql(f"INSERT INTO {FOO_TABLE} VALUES (2, 'data2')")
     spark.sql(f"INSERT INTO {BAR_TABLE} VALUES (10, 'bar_data_10', 1)")
 
     rows = spark.sql(f"SELECT * FROM {FOO_TABLE}").collect()
-    check(len(rows) == 1 and rows[0]["data"] == "data1",
-          "[foo] the row written into the foo catalog is read back",
+    check(len(rows) == 2 and rows[0]["data"] == "data1" and rows[1]["data"] == "data2",
+          "[foo] the rows written into the foo catalog are read back",
           f"got {rows}")
     rows = spark.sql(f"SELECT * FROM {BAR_TABLE}").collect()
     check(len(rows) == 1 and rows[0]["data"] == "bar_data_10",
@@ -135,20 +138,22 @@ def join_across_catalogs(spark):
 def run_isolation_test(spark):
     """A table of one catalog must not be visible in the other one."""
     print("catalog isolation", flush=True)
-    for owner, other in (("foo", "bar"), ("bar", "foo")):
-        exists = spark.catalog.tableExists(f"{other}_rest_catalog.{NAMESPACE}.t_{owner}")
-        check(not exists,
-              f"the table of '{owner}' is not visible in '{other}'",
-              f"got exists={exists}")
+    # the table of the foo catalog is not in the bar catalog and the other way round
+    exists = spark.catalog.tableExists("bar_rest_catalog.foo.foo_table")
+    check(not exists, "the table of the foo catalog is not in the bar catalog",
+          f"got exists={exists}")
+    exists = spark.catalog.tableExists("foo_rest_catalog.bar.bar_table")
+    check(not exists, "the table of the bar catalog is not in the foo catalog",
+          f"got exists={exists}")
 
 
 def cleanup(spark):
     print("cleanup", flush=True)
-    for catalog in ("foo_rest_catalog", "bar_rest_catalog"):
+    for catalog, database in (("foo_rest_catalog", FOO_DB), ("bar_rest_catalog", BAR_DB)):
         try:
-            spark.sql(f"DROP TABLE IF EXISTS {catalog}.{NAMESPACE}.t_foo")
-            spark.sql(f"DROP TABLE IF EXISTS {catalog}.{NAMESPACE}.t_bar")
-            spark.sql(f"DROP NAMESPACE IF EXISTS {catalog}.{NAMESPACE}")
+            spark.sql(f"DROP TABLE IF EXISTS {catalog}.{database}.foo_table")
+            spark.sql(f"DROP TABLE IF EXISTS {catalog}.{database}.bar_table")
+            spark.sql(f"DROP NAMESPACE IF EXISTS {catalog}.{database}")
         except Exception as err:  # noqa: BLE001 - cleanup must not mask failures
             print(f"  warn - cleanup of '{catalog}' failed: {err}", flush=True)
 

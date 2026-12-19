@@ -141,7 +141,7 @@ log files survive a restart of the container.
 | --- | --- |
 | `e2e/rest_e2e.py` | drives the Iceberg REST API directly (standard library only): both catalogs are served, they are bound to different object stores, namespace and table CRUD works and the catalogs are isolated |
 | `e2e/flink/flink_e2e.sql` | the Flink multi catalog test, ported from [flink-coding](https://github.com/dyrnq/flink-coding) `sample/IcebergRestCatalogMultiSupport.scala`: two Iceberg REST catalogs on one server, tables in both of them and a **join across the two catalogs** |
-| `e2e/spark/spark_e2e.py` | the Spark test, ported from [spark-scala-example](https://github.com/dyrnq/spark-scala-example) `sample/IcebergRestMultiSupportSimple.scala`: the same catalog setup (`catalog-impl=org.apache.iceberg.rest.RESTCatalog`, catalog addressed with `prefix`), it writes a table into both catalogs and ends with the **join across the two catalogs** |
+| `e2e/spark/spark_e2e.py` | the Spark test, ported from [spark-scala-example](https://github.com/dyrnq/spark-scala-example) `sample/IcebergRestMultiSupportSimple.scala`: the same catalog setup (`catalog-impl=org.apache.iceberg.rest.RESTCatalog`, catalog addressed with `prefix`), the same tables (`foo.foo_table` and `bar.bar_table`) and the same **join across the two catalogs** |
 | `e2e/run.sh` | finally checks that every catalog wrote its data into its own object store |
 
 The Flink test runs in the SQL client of the `apache/flink` image. The Spark test runs with
@@ -151,7 +151,9 @@ Both clients address the catalog with the `prefix` option, the way the two sampl
 `warehouse` option (the way the Gravitino documentation describes it) is covered by
 `e2e/rest_e2e.py`.
 
-Every suite is self contained: it writes its own data into both catalogs and joins it.
+Every suite is self contained: it writes its own data into the `foo` and `bar` catalogs and joins
+it. The multi catalog of the stack is the one of the compose file, the `foo` and the `bar`
+catalog.
 
 Skipping a suite: `SKIP_SPARK=1` and `SKIP_FLINK=1`. The Spark test is skipped automatically when
 `spark-submit` is not available. `KEEP_STACK=1` keeps the stack running after the test.
