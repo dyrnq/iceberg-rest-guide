@@ -271,8 +271,24 @@ echo "==> creating the iceberg_net network"
 docker network inspect iceberg_net > /dev/null 2>&1 ||
   docker network create --subnet 172.222.0.0/16 --gateway 172.222.0.1 iceberg_net
 
+echo "==> pulling the images"
+for attempt in 1 2 3; do
+  if "${COMPOSE[@]}" pull --quiet; then
+    break
+  fi
+  if [ "${attempt}" = "3" ]; then
+    echo "the images could not be pulled" >&2
+    exit 1
+  fi
+  echo "    the pull failed, retrying (${attempt}/3)"
+  sleep 10
+done
+
 echo "==> starting the stack"
-"${COMPOSE[@]}" up -d --remove-orphans
+if ! "${COMPOSE[@]}" up -d --remove-orphans; then
+  echo "the stack did not start" >&2
+  exit 1
+fi
 
 echo "==> waiting for the Iceberg REST server"
 ready=0
