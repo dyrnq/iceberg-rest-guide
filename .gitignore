@@ -36,6 +36,17 @@ build/
 
 ### Mac OS ###
 .DS_Store
-logs
 .idea
 minio_data
+silo_data
+
+### logs ###
+logs/
+gravitino-iceberg-rest/logs/
+
+### python ###
+__pycache__/
+*.py[cod]
+
+### local credentials ###
+.env
