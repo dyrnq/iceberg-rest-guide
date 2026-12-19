@@ -47,13 +47,16 @@ SKIP_FLINK="${SKIP_FLINK:-0}"
 
 MC_IMAGE="${MC_IMAGE:-docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z}"
 FLINK_IMAGE="${FLINK_IMAGE:-apache/flink:1.20-scala_2.12-java17}"
-SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:3.5.9-scala2.12-java17-ubuntu}"
+SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:3.5.9-scala2.12-java17-python3-ubuntu}"
 
 # the addresses the clients use inside the compose network
 CONTAINER_REST_URI="${CONTAINER_REST_URI:-http://gravitino-iceberg-rest:9001/iceberg}"
 
 ICEBERG_VERSION="${ICEBERG_VERSION:-1.9.2}"
 ICEBERG_SPARK_SCALA="${ICEBERG_SPARK_SCALA:-3.5_2.12}"
+# The Iceberg catalog of Flink builds a Hadoop configuration, the Flink image
+# only has the shaded Hadoop, so the real classes have to be added.
+HADOOP_VERSION="${HADOOP_VERSION:-3.3.6}"
 LOG_DIR="${LOG_DIR:-${ROOT_DIR}/e2e/logs}"
 
 export REST_URI FOO_S3_ENDPOINT BAR_S3_ENDPOINT S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
@@ -178,6 +181,8 @@ flink_sql() {
     "${ICEBERG_VERSION}" "${jar_dir}/iceberg-flink-runtime.jar" || return 1
   download_jar "org/apache/iceberg" "iceberg-aws-bundle" \
     "${ICEBERG_VERSION}" "${jar_dir}/iceberg-aws-bundle.jar" || return 1
+  download_jar "org/apache/hadoop" "hadoop-client-runtime" \
+    "${HADOOP_VERSION}" "${jar_dir}/hadoop-client-runtime.jar" || return 1
 
   local rendered="${jar_dir}/$(basename "${sql_file}")"
   sed -e "s|\${S3_ACCESS_KEY_ID}|${S3_ACCESS_KEY_ID}|g" \
@@ -188,6 +193,7 @@ flink_sql() {
     -v "${rendered}:/tmp/e2e.sql:ro"
     -v "${jar_dir}/iceberg-flink-runtime.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro"
     -v "${jar_dir}/iceberg-aws-bundle.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro"
+    -v "${jar_dir}/hadoop-client-runtime.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro"
     "${FLINK_IMAGE}" /opt/flink/bin/sql-client.sh -f /tmp/e2e.sql)
 
   local output rc
