@@ -93,7 +93,7 @@ def write_and_read(spark):
     spark.sql(f"INSERT INTO {FOO_TABLE} VALUES (2, 'data2')")
     spark.sql(f"INSERT INTO {BAR_TABLE} VALUES (10, 'bar_data_10', 1)")
 
-    rows = spark.sql(f"SELECT * FROM {FOO_TABLE}").collect()
+    rows = spark.sql(f"SELECT * FROM {FOO_TABLE} ORDER BY id").collect()
     check(len(rows) == 2 and rows[0]["data"] == "data1" and rows[1]["data"] == "data2",
           "[foo] the rows written into the foo catalog are read back",
           f"got {rows}")

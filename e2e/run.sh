@@ -168,13 +168,14 @@ spark_test() {
   download_jar "org/apache/iceberg" "iceberg-aws-bundle" \
     "${ICEBERG_VERSION}" "${aws_jar}" || return 1
 
+  mkdir -p "${LOG_DIR}"
   if command -v spark-submit > /dev/null 2>&1; then
     spark-submit \
       --master "local[2]" \
       --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
       --jars "${jar},${aws_jar}" \
-      e2e/spark/spark_e2e.py
-    return
+      e2e/spark/spark_e2e.py 2>&1 | tee "${LOG_DIR}/spark.log"
+    return "${PIPESTATUS[0]}"
   fi
 
   # No local Spark: the job runs in the Spark image instead. It is on the compose
@@ -194,25 +195,8 @@ spark_test() {
     --master "local[2]" \
     --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
     --jars /opt/spark/jars/iceberg-spark-runtime.jar,/opt/spark/jars/iceberg-aws-bundle.jar \
-    /opt/spark/work-dir/spark_e2e.py
-}
-
-# The Flink job reaches the server and the object stores by their service names.
-# The check shows which of them is not reachable when a statement fails.
-flink_network_check() {
-  docker run --rm --network iceberg_net --entrypoint /bin/bash "${FLINK_IMAGE}" -c '
-    for target in foo-silo:9000 bar-silo:9000 gravitino-iceberg-rest:9001; do
-      host="${target%%:*}"
-      port="${target##*:}"
-      if ! getent hosts "${host}" > /dev/null 2>&1; then
-        echo "    ${target} does not resolve"
-      elif timeout 3 bash -c "cat < /dev/null > /dev/tcp/${host}/${port}" 2> /dev/null; then
-        echo "    ${target} is reachable"
-      else
-        echo "    ${target} refuses the connection"
-      fi
-    done
-  '
+    /opt/spark/work-dir/spark_e2e.py 2>&1 | tee "${LOG_DIR}/spark.log"
+  return "${PIPESTATUS[0]}"
 }
 
 # flink_sql <jar_dir> <sql file> <expected output>...
@@ -279,6 +263,12 @@ table.dml-sync: true" \
     "${FLINK_IMAGE}" /opt/flink/bin/sql-client.sh -f /tmp/e2e.sql 2>&1)"
   rc=$?
   echo "${output}"
+
+  # the logs of the SQL client and of the jobmanager and taskmanager go into the
+  # artifact of the workflow, they are the detail behind a failed statement
+  mkdir -p "${LOG_DIR}"
+  echo "${output}" > "${LOG_DIR}/flink-sql-client.log" 2>&1 || true
+  "${compose[@]}" logs --no-color --timestamps > "${LOG_DIR}/flink-cluster.log" 2>&1 || true
 
   "${compose[@]}" down > /dev/null 2>&1 || true
 

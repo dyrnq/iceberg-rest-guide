@@ -60,6 +60,10 @@ INSERT INTO foo_rest_catalog.foo.foo_table (id, data) VALUES (1, 'data1');
 INSERT INTO foo_rest_catalog.foo.foo_table (id, data) VALUES (2, 'data2');
 INSERT INTO bar_rest_catalog.bar.bar_table (id, data, foo_id) VALUES (10, 'bar_data_10', 1);
 
+-- the data of both tables, like the sample shows them
+SELECT * FROM bar_rest_catalog.bar.bar_table;
+SELECT * FROM foo_rest_catalog.foo.foo_table;
+
 -- the multi catalog query: a join across the two catalogs.
 -- The marker in the result is asserted by e2e/run.sh.
 SELECT CONCAT('E2E_JOIN_ROWS=', CAST(COUNT(*) AS STRING)) AS joined_rows,
