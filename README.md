@@ -1,6 +1,6 @@
 # iceberg-rest-guide
 
-this project is POC of gravitino iceberg-rest-server multi-catalog-support. see <https://gravitino.apache.org/docs/1.0.0/iceberg-rest-service/#multi-catalog-support>.
+this project is POC of gravitino iceberg-rest-server multi-catalog-support. see <https://gravitino.apache.org/docs/1.3.1/iceberg-rest-service/#multi-catalog-support>.
 
 ## credentials
 
@@ -38,7 +38,7 @@ see docker-compose.yml,there are two silo(foo- and bar-) and two postgres(foo- a
     container_name: foo-postgres
     image: postgres:12.14
     container_name: bar-postgres
-    image: apache/gravitino-iceberg-rest:1.0.0
+    image: apache/gravitino-iceberg-rest:1.3.1
     container_name: gravitino-iceberg-rest
     image: docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z
     container_name: foo-silo-init
@@ -55,7 +55,7 @@ bar-silo-init            pgsty/mc                                         "mc"  
 foo-postgres             postgres:12.14                                   "docker-entrypoint.s…"   foo-postgres             17 seconds ago   Up 17 seconds (healthy)   0.0.0.0:5432->5432/tcp
 foo-silo                 pgsty/silo                                       "/usr/bin/silo"          foo-silo                 17 seconds ago   Up 17 seconds (healthy)   0.0.0.0:9000->9000/tcp
 foo-silo-init            pgsty/mc                                         "mc"                     foo-silo-init            17 seconds ago   Exited (0)                0.0.0.0:0->0/tcp
-gravitino-iceberg-rest   apache/gravitino-iceberg-rest:1.0.0              "/gravitino-iceberg-…"   gravitino-iceberg-rest   17 seconds ago   Up 6 seconds              0.0.0.0:29001->9001/tcp
+gravitino-iceberg-rest   apache/gravitino-iceberg-rest:1.3.1              "/gravitino-iceberg-…"   gravitino-iceberg-rest   17 seconds ago   Up 6 seconds              0.0.0.0:29001->9001/tcp
 ```
 
 
@@ -126,7 +126,7 @@ into rolling files, 10MB per file, kept for 30 days:
 gravitino-iceberg-rest/logs/gravitino-iceberg-rest-server.log
 ```
 
-the directory is mounted into the container (`/root/gravitino-iceberg-rest-server/logs`), so the
+the directory is mounted into the container (`/opt/gravitino-iceberg-rest-server/logs`), so the
 log files survive a restart of the container.
 
 ## end-to-end test

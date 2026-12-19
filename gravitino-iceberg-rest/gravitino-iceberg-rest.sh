@@ -17,13 +17,13 @@
 
 set -u
 
-gravitino_home="/root/gravitino-iceberg-rest-server"
+gravitino_home="/opt/gravitino-iceberg-rest-server"
 libs_dir="${gravitino_home}/libs"
 conf_src="${gravitino_home}/conf"
 conf_dir="/tmp/gravitino-conf"
 
 # Fallback used when the Iceberg version cannot be detected from the image.
-default_iceberg_version="${ICEBERG_VERSION:-1.9.2}"
+default_iceberg_version="${ICEBERG_VERSION:-1.11.0}"
 postgresql_version="${POSTGRESQL_VERSION:-42.7.4}"
 
 # Mirrors, tried in order; the first one that works wins.

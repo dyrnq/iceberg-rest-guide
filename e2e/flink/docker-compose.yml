@@ -21,8 +21,8 @@ services:
         rest.address: 0.0.0.0
         rest.port: 8081
     volumes:
-      - ../.cache/iceberg-flink-runtime-1.20-${ICEBERG_VERSION:-1.9.2}.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro
-      - ../.cache/iceberg-aws-bundle-${ICEBERG_VERSION:-1.9.2}.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro
+      - ../.cache/iceberg-flink-runtime-1.20-${ICEBERG_VERSION:-1.11.0}.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro
+      - ../.cache/iceberg-aws-bundle-${ICEBERG_VERSION:-1.11.0}.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro
       - ../.cache/hadoop-client-api-${HADOOP_VERSION:-3.3.6}.jar:/opt/flink/lib/hadoop-client-api.jar:ro
       - ../.cache/hadoop-client-runtime-${HADOOP_VERSION:-3.3.6}.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro
 
@@ -38,8 +38,8 @@ services:
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
     volumes:
-      - ../.cache/iceberg-flink-runtime-1.20-${ICEBERG_VERSION:-1.9.2}.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro
-      - ../.cache/iceberg-aws-bundle-${ICEBERG_VERSION:-1.9.2}.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro
+      - ../.cache/iceberg-flink-runtime-1.20-${ICEBERG_VERSION:-1.11.0}.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro
+      - ../.cache/iceberg-aws-bundle-${ICEBERG_VERSION:-1.11.0}.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro
       - ../.cache/hadoop-client-api-${HADOOP_VERSION:-3.3.6}.jar:/opt/flink/lib/hadoop-client-api.jar:ro
       - ../.cache/hadoop-client-runtime-${HADOOP_VERSION:-3.3.6}.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro
 
