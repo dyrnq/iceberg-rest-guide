@@ -52,6 +52,13 @@ SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:3.5.9-scala2.12-java17-python3-ubuntu}"
 # the addresses the clients use inside the compose network
 CONTAINER_REST_URI="${CONTAINER_REST_URI:-http://gravitino-iceberg-rest:9001/iceberg}"
 
+# Maven Central rate limits the runners of the CI with a 429, so there is a
+# second mirror and every download is retried.
+maven_mirrors=(
+  "https://repo.maven.apache.org/maven2"
+  "https://maven.aliyun.com/repository/public"
+)
+
 ICEBERG_VERSION="${ICEBERG_VERSION:-1.9.2}"
 ICEBERG_SPARK_SCALA="${ICEBERG_SPARK_SCALA:-3.5_2.12}"
 # The Iceberg catalog of Flink builds a Hadoop configuration, the Flink image
@@ -126,9 +133,24 @@ download_jar() {
   if [ -s "${target}" ]; then
     return 0
   fi
-  echo "    downloading ${artifact}-${version}.jar"
-  curl -fsSL -o "${target}" \
-    "https://repo.maven.apache.org/maven2/${path}/${artifact}/${version}/${artifact}-${version}.jar"
+
+  local file="${artifact}-${version}.jar"
+  local mirror attempt
+  for mirror in "${maven_mirrors[@]}"; do
+    for attempt in 1 2 3; do
+      echo "    downloading ${file} from ${mirror} (attempt ${attempt})"
+      # Maven Central answers with 429 when it rate limits the runner
+      if curl -fsSL --retry 2 --retry-delay 5 --retry-all-errors \
+        -o "${target}" "${mirror}/${path}/${artifact}/${version}/${file}"; then
+        return 0
+      fi
+      rm -f "${target}"
+      sleep $((attempt * 10))
+    done
+  done
+
+  echo "ERROR: ${file} could not be downloaded" >&2
+  return 1
 }
 
 # --------------------------------------------------------------------------------------
