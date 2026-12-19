@@ -2,12 +2,14 @@ name: e2e
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: e2e-${{ github.ref }}
+  # the branch push and the pull request of that branch share the group, so only
+  # the newer run survives
+  group: e2e-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 env:
