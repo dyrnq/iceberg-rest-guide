@@ -70,7 +70,6 @@ def table_request(name):
             ],
         },
         "partition-spec": {"spec-id": 0, "fields": []},
-        "write-order": [],
         "stage-create": False,
     }
 
@@ -103,7 +102,9 @@ def test_config():
               "every catalog is bound to its own object store",
               f"got {s3_endpoints}")
     if len(endpoints) == len(CATALOGS):
-        check("V1_LIST_VIEWS" in endpoints.get("foo", set()),
+        # the server announces the endpoints as paths, the view endpoints are
+        # exposed when the catalog runs with jdbc.schema-version=V1
+        check(any("/views" in e for e in endpoints.get("foo", set())),
               "[foo] the view endpoints are exposed (jdbc.schema-version=V1)",
               f"got {sorted(endpoints.get('foo', set()))}")
 

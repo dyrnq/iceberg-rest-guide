@@ -153,7 +153,7 @@ spark_test() {
     -e S3_ACCESS_KEY_ID="${S3_ACCESS_KEY_ID}" \
     -e S3_SECRET_ACCESS_KEY="${S3_SECRET_ACCESS_KEY}" \
     "${SPARK_IMAGE}" \
-    spark-submit \
+    /opt/spark/bin/spark-submit \
     --master "local[2]" \
     --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
     --jars /opt/spark/jars/iceberg-spark-runtime.jar \
@@ -182,7 +182,7 @@ flink_sql() {
     -v "${rendered}:/tmp/e2e.sql:ro"
     -v "${jar_dir}/iceberg-flink-runtime.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro"
     -v "${jar_dir}/iceberg-aws-bundle.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro"
-    "${FLINK_IMAGE}" sql-client -f /tmp/e2e.sql)
+    "${FLINK_IMAGE}" /opt/flink/bin/sql-client.sh -f /tmp/e2e.sql)
 
   local output rc
   output="$(docker "${args[@]}" 2>&1)"
