@@ -33,16 +33,24 @@ CREATE CATALOG bar_rest_catalog WITH (
   's3.secret-access-key' = '${S3_SECRET_ACCESS_KEY}'
 );
 
--- the same databases and tables as the sample
-CREATE DATABASE IF NOT EXISTS foo_rest_catalog.foo;
-CREATE DATABASE IF NOT EXISTS bar_rest_catalog.bar;
+-- the same databases and tables as the sample, they are dropped first so that a
+-- run always starts with an empty table
+DROP TABLE IF EXISTS foo_rest_catalog.foo.foo_table;
+DROP TABLE IF EXISTS foo_rest_catalog.foo.bar_table;
+DROP TABLE IF EXISTS bar_rest_catalog.bar.foo_table;
+DROP TABLE IF EXISTS bar_rest_catalog.bar.bar_table;
+DROP DATABASE IF EXISTS foo_rest_catalog.foo;
+DROP DATABASE IF EXISTS bar_rest_catalog.bar;
 
-CREATE TABLE IF NOT EXISTS foo_rest_catalog.foo.foo_table (
+CREATE DATABASE foo_rest_catalog.foo;
+CREATE DATABASE bar_rest_catalog.bar;
+
+CREATE TABLE foo_rest_catalog.foo.foo_table (
   id INT NOT NULL PRIMARY KEY NOT ENFORCED,
   data STRING
 );
 
-CREATE TABLE IF NOT EXISTS bar_rest_catalog.bar.bar_table (
+CREATE TABLE bar_rest_catalog.bar.bar_table (
   id INT NOT NULL PRIMARY KEY NOT ENFORCED,
   data STRING,
   foo_id INT

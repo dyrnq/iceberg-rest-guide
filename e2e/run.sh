@@ -340,6 +340,11 @@ fi
 
 jar_dir="$(mktemp -d)"
 
+# Remove what an interrupted run left behind, so that every run starts with the
+# same state and the results of the suites are comparable.
+echo "==> cleaning up the tables of a previous run"
+python3 e2e/cleanup.py || true
+
 run_step "REST end-to-end checks" python3 e2e/rest_e2e.py
 
 # The Flink test runs first: the Spark sample joins the tables that the Flink job
