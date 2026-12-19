@@ -33,11 +33,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Spark
-        uses: spark-actions/setup-spark@v2
-        with:
-          spark-version: '3.5.6'
-
       - name: Prepare the environment
         run: cp .env.example .env
 
