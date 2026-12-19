@@ -1,0 +1,48 @@
+# A minimal Flink standalone session cluster for the end-to-end test.
+#
+# The SQL client submits the jobs to the jobmanager, the jobs run to completion
+# in the cluster and commit their data into the Iceberg catalog. An embedded
+# mini cluster would be torn down before the jobs commit.
+#
+# The Iceberg jars are mounted into /opt/flink/lib, so both the jobmanager and
+# the taskmanager have the Iceberg Flink runtime, the AWS SDK and the Hadoop
+# classes on their class path.
+
+services:
+  jobmanager:
+    image: ${FLINK_IMAGE:-apache/flink:1.20-scala_2.12-java17}
+    container_name: e2e-flink-jobmanager
+    command: jobmanager
+    networks:
+      - iceberg_net
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        rest.address: 0.0.0.0
+        rest.port: 8081
+    volumes:
+      - ../.cache/iceberg-flink-runtime-1.20-${ICEBERG_VERSION:-1.9.2}.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro
+      - ../.cache/iceberg-aws-bundle-${ICEBERG_VERSION:-1.9.2}.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro
+      - ../.cache/hadoop-client-api-${HADOOP_VERSION:-3.3.6}.jar:/opt/flink/lib/hadoop-client-api.jar:ro
+      - ../.cache/hadoop-client-runtime-${HADOOP_VERSION:-3.3.6}.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro
+
+  taskmanager:
+    image: ${FLINK_IMAGE:-apache/flink:1.20-scala_2.12-java17}
+    container_name: e2e-flink-taskmanager
+    command: taskmanager
+    depends_on:
+      - jobmanager
+    networks:
+      - iceberg_net
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+    volumes:
+      - ../.cache/iceberg-flink-runtime-1.20-${ICEBERG_VERSION:-1.9.2}.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro
+      - ../.cache/iceberg-aws-bundle-${ICEBERG_VERSION:-1.9.2}.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro
+      - ../.cache/hadoop-client-api-${HADOOP_VERSION:-3.3.6}.jar:/opt/flink/lib/hadoop-client-api.jar:ro
+      - ../.cache/hadoop-client-runtime-${HADOOP_VERSION:-3.3.6}.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro
+
+networks:
+  iceberg_net:
+    external: true

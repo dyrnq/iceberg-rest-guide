@@ -1,15 +1,25 @@
+# Object storage is provided by PGSTY Silo (https://silo.pgsty.com), a maintained
+# fork of the open-source MinIO server: same S3 API, same MINIO_* env vars, same
+# `server /data --console-address` CLI, so it is a drop-in replacement for minio/minio.
+#   server image : docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z
+#   client image : docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z  (entrypoint: mc)
+#
+# The credentials come from the environment, copy .env.example to .env before
+# starting the stack:
+#
+#   cp .env.example .env
 services:
-  foo-minio:
-    image: minio/minio
+  foo-silo:
+    image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z
     restart: always
-    container_name: foo-minio
+    container_name: foo-silo
     environment:
-      - MINIO_ROOT_USER=minioadmin
-      - MINIO_ROOT_PASSWORD=minioadmin
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
     networks:
       iceberg_net:
         aliases:
-          - warehouse.foo-minio
+          - warehouse.foo-silo
     ports:
       - 9001:9001
       - 9000:9000
@@ -19,21 +29,21 @@ services:
       timeout: 5s
       retries: 10
     volumes:
-      - foo_minio_data:/data
+      - foo_silo_data:/data
     command: ["server", "/data", "--console-address", ":9001"]
 
 
-  bar-minio:
-    image: minio/minio
+  bar-silo:
+    image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z
     restart: always
-    container_name: bar-minio
+    container_name: bar-silo
     environment:
-      - MINIO_ROOT_USER=minioadmin
-      - MINIO_ROOT_PASSWORD=minioadmin
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
     networks:
       iceberg_net:
         aliases:
-          - warehouse.bar-minio
+          - warehouse.bar-silo
     ports:
       - 9201:9001
       - 9200:9000
@@ -43,8 +53,53 @@ services:
       timeout: 5s
       retries: 10
     volumes:
-      - bar_minio_data:/data
+      - bar_silo_data:/data
     command: ["server", "/data", "--console-address", ":9001"]
+
+
+  # One-shot init: create the service account used by the Iceberg REST server and the
+  # warehouse bucket. Runs to completion before the REST server is started, so the
+  # bucket always exists by the time the catalog writes to it.
+  # The alias is provided through MC_HOST_foo, so the client needs no writable config dir.
+  foo-silo-init:
+    image: docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z
+    container_name: foo-silo-init
+    restart: "no"
+    networks:
+      iceberg_net:
+    environment:
+      - MC_HOST_foo=http://${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}:${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}@foo-silo:9000
+      - SVC_ACCESS_KEY=${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env}
+      - SVC_SECRET_KEY=${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env}
+      - ROOT_USER=${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+    depends_on:
+      foo-silo:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc admin user svcacct add --access-key "$$SVC_ACCESS_KEY" --secret-key "$$SVC_SECRET_KEY" foo "$$ROOT_USER" 2>/dev/null || true;
+      mc mb --ignore-existing foo/warehouse;
+      "
+
+  bar-silo-init:
+    image: docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z
+    container_name: bar-silo-init
+    restart: "no"
+    networks:
+      iceberg_net:
+    environment:
+      - MC_HOST_bar=http://${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}:${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}@bar-silo:9000
+      - SVC_ACCESS_KEY=${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env}
+      - SVC_SECRET_KEY=${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env}
+      - ROOT_USER=${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+    depends_on:
+      bar-silo:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc admin user svcacct add --access-key "$$SVC_ACCESS_KEY" --secret-key "$$SVC_SECRET_KEY" bar "$$ROOT_USER" 2>/dev/null || true;
+      mc mb --ignore-existing bar/warehouse;
+      "
 
 
   foo-postgres:
@@ -52,9 +107,9 @@ services:
     restart: always
     container_name: foo-postgres
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=666666
-      - POSTGRES_DB=iceberg_rest
+      - POSTGRES_USER=${POSTGRES_USER:?set POSTGRES_USER in .env}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      - POSTGRES_DB=${POSTGRES_DB:?set POSTGRES_DB in .env}
     networks:
       iceberg_net:
     ports:
@@ -72,9 +127,9 @@ services:
     restart: always
     container_name: bar-postgres
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=666666
-      - POSTGRES_DB=iceberg_rest
+      - POSTGRES_USER=${POSTGRES_USER:?set POSTGRES_USER in .env}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      - POSTGRES_DB=${POSTGRES_DB:?set POSTGRES_DB in .env}
     networks:
       iceberg_net:
     ports:
@@ -100,10 +155,17 @@ services:
         condition: service_healthy
       bar-postgres:
         condition: service_healthy
-      foo-minio:
-        condition: service_healthy
-      bar-minio:
-        condition: service_healthy
+      foo-silo-init:
+        condition: service_completed_successfully
+      bar-silo-init:
+        condition: service_completed_successfully
+    environment:
+      # the placeholders of the configuration file are replaced with these values
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env}
+      - POSTGRES_USER=${POSTGRES_USER:?set POSTGRES_USER in .env}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      - POSTGRES_DB=${POSTGRES_DB:?set POSTGRES_DB in .env}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:9001/iceberg/v1/config"]
       interval: 5s
@@ -116,35 +178,15 @@ services:
       - ./gravitino-iceberg-rest/gravitino-iceberg-rest.sh:/gravitino-iceberg-rest.sh
       - ./gravitino-iceberg-rest/gravitino-iceberg-rest-server.conf:/root/gravitino-iceberg-rest-server/conf/gravitino-iceberg-rest-server.conf
       - ./gravitino-iceberg-rest/log4j2.properties:/root/gravitino-iceberg-rest-server/conf/log4j2.properties
+      # the log files of the server, they survive a restart of the container
+      - ./gravitino-iceberg-rest/logs:/root/gravitino-iceberg-rest-server/logs
 
-  mc:
-    image: minio/mc
-    container_name: mc
-    networks:
-      iceberg_net:
-    depends_on:
-      foo-minio:
-        condition: service_healthy
-      bar-minio:
-        condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      /usr/bin/mc alias set foo-minio http://foo-minio:9000 minioadmin minioadmin;
-      /usr/bin/mc admin user svcacct add --access-key "vUR3oLMF5ds8gWCP" --secret-key "odWFIZukYrw9dY0G5ezDKMZWbhU0S4oD" foo-minio minioadmin 2>/dev/null || true;
-      /usr/bin/mc alias set bar-minio http://bar-minio:9000 minioadmin minioadmin;
-      /usr/bin/mc admin user svcacct add --access-key "vUR3oLMF5ds8gWCP" --secret-key "odWFIZukYrw9dY0G5ezDKMZWbhU0S4oD" bar-minio minioadmin 2>/dev/null || true;
-
-      sleep 5s;
-      /usr/bin/mc mb foo-minio/warehouse 2>/dev/null || true;
-      /usr/bin/mc mb bar-minio/warehouse 2>/dev/null || true;
-      tail -f /dev/null
-      "
 networks:
   iceberg_net:
     external: true
 
 volumes:
-  foo_minio_data:
-  bar_minio_data:
+  foo_silo_data:
+  bar_silo_data:
   foo_postgres_data:
   bar_postgres_data:
