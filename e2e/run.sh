@@ -210,6 +210,8 @@ flink_sql() {
     "${ICEBERG_VERSION}" "${jar_dir}/iceberg-aws-bundle.jar" || return 1
   download_jar "org/apache/hadoop" "hadoop-common" \
     "${HADOOP_VERSION}" "${jar_dir}/hadoop-common.jar" || return 1
+  download_jar "org/apache/hadoop" "hadoop-hdfs-client" \
+    "${HADOOP_VERSION}" "${jar_dir}/hadoop-hdfs-client.jar" || return 1
   download_jar "org/apache/hadoop" "hadoop-client-runtime" \
     "${HADOOP_VERSION}" "${jar_dir}/hadoop-client-runtime.jar" || return 1
 
@@ -224,6 +226,7 @@ flink_sql() {
     -v "${jar_dir}/iceberg-aws-bundle.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro"
     -v "${jar_dir}/hadoop-client-runtime.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro"
     -v "${jar_dir}/hadoop-common.jar:/opt/flink/lib/hadoop-common.jar:ro"
+    -v "${jar_dir}/hadoop-hdfs-client.jar:/opt/flink/lib/hadoop-hdfs-client.jar:ro"
     "${FLINK_IMAGE}" /opt/flink/bin/sql-client.sh -f /tmp/e2e.sql)
 
   local output rc
