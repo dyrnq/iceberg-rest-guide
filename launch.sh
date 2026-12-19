@@ -26,11 +26,13 @@ while [ $# -gt 0 ]; do
     shift $(( $# > 0 ? 1 : 0 ))
 done
 
-docker_compose_cmd="docker-compose";
-if command -v docker-compose 2>/dev/null 1>/dev/null; then
-    :
-elif docker compose version; then
+# Prefer the compose v2 plugin: the compose file uses the long depends_on syntax
+# (service_healthy / service_completed_successfully), which needs v2 (or v1.29+).
+docker_compose_cmd="";
+if docker compose version > /dev/null 2>&1; then
     docker_compose_cmd="docker compose"
+elif command -v docker-compose 2>/dev/null 1>/dev/null; then
+    docker_compose_cmd="docker-compose"
 else
     echo "docker compose Not found,please install..."
     exit 1;
