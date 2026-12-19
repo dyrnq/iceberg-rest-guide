@@ -83,7 +83,10 @@ cleanup() {
 
   if [ "${KEEP_STACK}" != "1" ]; then
     echo "==> tearing the stack down"
-    "${COMPOSE[@]}" down --volumes --remove-orphans > /dev/null 2>&1 || true
+    # The volumes hold the data of the stack, they are kept. Use
+    # `docker compose down --volumes` when you want a fresh start, for example
+    # after you changed a password in .env.
+    "${COMPOSE[@]}" down --remove-orphans > /dev/null 2>&1 || true
   else
     echo "==> keeping the stack up (KEEP_STACK=1)"
   fi

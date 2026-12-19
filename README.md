@@ -14,6 +14,13 @@ cp .env.example .env
 values through its environment, the `${...}` placeholders of
 `gravitino-iceberg-rest/gravitino-iceberg-rest-server.conf` are replaced when the container starts.
 
+The passwords are only applied when the volumes are created. After you changed one of them, remove
+the volumes of the stack to start over:
+
+```bash
+docker compose down --volumes
+```
+
 run
 
 ```bash
