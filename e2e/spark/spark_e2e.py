@@ -4,9 +4,10 @@
 Ported from spark-scala-example/src/main/scala/sample/IcebergRestMultiSupportSimple.scala:
 the two Iceberg REST catalogs are configured the same way as in that sample
 (`catalog-impl=org.apache.iceberg.rest.RESTCatalog`, the catalog is addressed with
-`prefix`, the S3 properties are set on the client side), and the test runs the
-query of the sample - a join across the two catalogs, over the tables that the
-Flink job created.
+`prefix`, the S3 properties are set on the client side).
+
+The test writes a table into both catalogs and ends with the query of the sample:
+a join across the two catalogs that returns the data of both of them.
 
 Usage:  spark-submit --jars <iceberg-spark-runtime.jar> e2e/spark/spark_e2e.py
 Env:    REST_URI, FOO_S3_ENDPOINT, BAR_S3_ENDPOINT, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY
@@ -23,14 +24,10 @@ BAR_S3_ENDPOINT = os.environ.get("BAR_S3_ENDPOINT", "http://localhost:9200")
 ACCESS_KEY = os.environ.get("S3_ACCESS_KEY_ID", "")
 SECRET_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "")
 
-# the tables of the sample, the Flink job creates them
-FOO_DB = "foo"
-BAR_DB = "bar"
-FOO_TABLE = "foo_rest_catalog.foo.foo_table"
-BAR_TABLE = "bar_rest_catalog.bar.bar_table"
-
-# the tables this test writes itself, so it does not depend on the Flink job
+# the tables this test writes itself, it does not depend on the Flink job
 NAMESPACE = "e2e_spark"
+FOO_TABLE = f"foo_rest_catalog.{NAMESPACE}.t_foo"
+BAR_TABLE = f"bar_rest_catalog.{NAMESPACE}.t_bar"
 
 FAILURES = []
 
@@ -73,8 +70,8 @@ def show_catalogs(spark):
     """The `SHOW CATALOGS` / `SHOW DATABASES` steps of the sample."""
     print("catalogs and databases", flush=True)
     spark.sql("SHOW CATALOGS").show(truncate=False)
-    spark.sql(f"SHOW DATABASES FROM foo_rest_catalog").show(truncate=False)
-    spark.sql(f"SHOW DATABASES FROM bar_rest_catalog").show(truncate=False)
+    spark.sql("SHOW DATABASES FROM foo_rest_catalog").show(truncate=False)
+    spark.sql("SHOW DATABASES FROM bar_rest_catalog").show(truncate=False)
 
 
 def write_and_read(spark):
@@ -87,44 +84,40 @@ def write_and_read(spark):
         spark.sql(f"CREATE NAMESPACE {catalog}.{NAMESPACE}")
 
     # same schema as the sample: the bar table references the foo table
-    spark.sql(
-        f"CREATE TABLE foo_rest_catalog.{NAMESPACE}.t_foo "
-        "(id BIGINT, data STRING) USING iceberg"
-    )
-    spark.sql(
-        f"CREATE TABLE bar_rest_catalog.{NAMESPACE}.t_bar "
-        "(id BIGINT, data STRING, foo_id BIGINT) USING iceberg"
-    )
+    spark.sql(f"CREATE TABLE {FOO_TABLE} (id BIGINT, data STRING) USING iceberg")
+    spark.sql(f"CREATE TABLE {BAR_TABLE} (id BIGINT, data STRING, foo_id BIGINT) USING iceberg")
 
-    spark.sql(f"INSERT INTO foo_rest_catalog.{NAMESPACE}.t_foo VALUES (1, 'data1')")
-    spark.sql(
-        f"INSERT INTO bar_rest_catalog.{NAMESPACE}.t_bar VALUES (10, 'bar_data_10', 1)"
-    )
+    spark.sql(f"INSERT INTO {FOO_TABLE} VALUES (1, 'data1')")
+    spark.sql(f"INSERT INTO {BAR_TABLE} VALUES (10, 'bar_data_10', 1)")
 
-    rows = spark.sql(f"SELECT * FROM foo_rest_catalog.{NAMESPACE}.t_foo").collect()
+    rows = spark.sql(f"SELECT * FROM {FOO_TABLE}").collect()
     check(len(rows) == 1 and rows[0]["data"] == "data1",
           "[foo] the row written into the foo catalog is read back",
           f"got {rows}")
-    rows = spark.sql(f"SELECT * FROM bar_rest_catalog.{NAMESPACE}.t_bar").collect()
+    rows = spark.sql(f"SELECT * FROM {BAR_TABLE}").collect()
     check(len(rows) == 1 and rows[0]["data"] == "bar_data_10",
           "[bar] the row written into the bar catalog is read back",
           f"got {rows}")
 
 
-def join_across_catalogs(spark, foo_table, bar_table, marker):
+def join_across_catalogs(spark):
     """The query of the sample: a join across the two catalogs."""
+    print("the join across the two catalogs", flush=True)
+    spark.sql(f"SELECT * FROM {BAR_TABLE}").show(truncate=False)
+    spark.sql(f"SELECT * FROM {FOO_TABLE}").show(truncate=False)
+
     joined = spark.sql(
         f"""
-        SELECT CONCAT('{marker}=', CAST(COUNT(*) AS STRING)) AS marker,
+        SELECT CONCAT('E2E_SPARK_JOIN_ROWS=', CAST(COUNT(*) AS STRING)) AS marker,
                bar.id AS bar_id, bar.data AS bar_data, bar.foo_id AS foo_id,
                foo.id AS joined_foo_id, foo.data AS joined_foo_data
-        FROM {bar_table} AS bar, {foo_table} AS foo
+        FROM {BAR_TABLE} AS bar, {FOO_TABLE} AS foo
         WHERE bar.foo_id = foo.id
         """
     ).collect()
 
     value = joined[0]["marker"] if joined else "<no row>"
-    check(value == f"{marker}=1",
+    check(value == "E2E_SPARK_JOIN_ROWS=1",
           f"the join across the two catalogs returns one row ({value})",
           f"got {value}")
 
@@ -137,19 +130,6 @@ def join_across_catalogs(spark, foo_table, bar_table, marker):
               f"data={row['bar_data']}, foo_id={row['foo_id']}, "
               f"foo.id={row['joined_foo_id']}, foo.data={row['joined_foo_data']}",
               flush=True)
-
-
-def run_sample_join(spark):
-    """The join of the sample, over the tables the Flink job created."""
-    print("the join over the tables of the Flink job", flush=True)
-    if not (spark.catalog.tableExists(FOO_TABLE)
-            and spark.catalog.tableExists(BAR_TABLE)):
-        print("  info - the tables of the Flink job are not there, skipping", flush=True)
-        return
-
-    spark.sql(f"SELECT * FROM {BAR_TABLE}").show(truncate=False)
-    spark.sql(f"SELECT * FROM {FOO_TABLE}").show(truncate=False)
-    join_across_catalogs(spark, FOO_TABLE, BAR_TABLE, "E2E_SAMPLE_JOIN_ROWS")
 
 
 def run_isolation_test(spark):
@@ -182,18 +162,7 @@ def main():
         configure_catalogs(spark)
         show_catalogs(spark)
         write_and_read(spark)
-
-        # the join of the sample, over the tables this test wrote
-        join_across_catalogs(
-            spark,
-            f"foo_rest_catalog.{NAMESPACE}.t_foo",
-            f"bar_rest_catalog.{NAMESPACE}.t_bar",
-            "E2E_SPARK_JOIN_ROWS",
-        )
-
-        # the join of the sample over the tables the Flink job created
-        run_sample_join(spark)
-
+        join_across_catalogs(spark)
         run_isolation_test(spark)
     finally:
         cleanup(spark)
