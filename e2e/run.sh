@@ -253,11 +253,11 @@ flink_multi_catalog_test() {
     "E2E_JOIN_ROWS=1" "bar_data_10" || return 1
 
   # the tables the Flink job wrote must be visible through the REST API
-  curl -sf "${REST_URI}/v1/foo/namespaces/e2e/tables/foo_table" > /dev/null || {
+  curl -sf "${REST_URI}/v1/foo/namespaces/foo/tables/foo_table" > /dev/null || {
     echo "the table written by Flink is not visible in the foo catalog" >&2
     return 1
   }
-  curl -sf "${REST_URI}/v1/bar/namespaces/e2e/tables/bar_table" > /dev/null || {
+  curl -sf "${REST_URI}/v1/bar/namespaces/bar/tables/bar_table" > /dev/null || {
     echo "the table written by Flink is not visible in the bar catalog" >&2
     return 1
   }

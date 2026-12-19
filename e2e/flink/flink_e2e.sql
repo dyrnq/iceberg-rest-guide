@@ -5,8 +5,7 @@
 -- and a query that joins across the two catalogs.
 --
 -- The catalog is selected with the 'prefix' option here (the way the Flink sample
--- does it), the Spark test uses the 'warehouse' option, so both ways of addressing
--- a catalog are covered.
+-- does it), the Spark test joins the tables of this job.
 
 CREATE CATALOG foo_rest_catalog WITH (
   'type' = 'iceberg',
@@ -34,28 +33,31 @@ CREATE CATALOG bar_rest_catalog WITH (
   's3.secret-access-key' = '${S3_SECRET_ACCESS_KEY}'
 );
 
-CREATE DATABASE IF NOT EXISTS foo_rest_catalog.e2e;
-CREATE DATABASE IF NOT EXISTS bar_rest_catalog.e2e;
+-- the same databases and tables as the sample
+CREATE DATABASE IF NOT EXISTS foo_rest_catalog.foo;
+CREATE DATABASE IF NOT EXISTS bar_rest_catalog.bar;
 
-CREATE TABLE IF NOT EXISTS foo_rest_catalog.e2e.foo_table (
+CREATE TABLE IF NOT EXISTS foo_rest_catalog.foo.foo_table (
   id INT NOT NULL PRIMARY KEY NOT ENFORCED,
   data STRING
 );
 
-CREATE TABLE IF NOT EXISTS bar_rest_catalog.e2e.bar_table (
+CREATE TABLE IF NOT EXISTS bar_rest_catalog.bar.bar_table (
   id INT NOT NULL PRIMARY KEY NOT ENFORCED,
   data STRING,
   foo_id INT
 );
 
-INSERT INTO foo_rest_catalog.e2e.foo_table (id, data) VALUES (1, 'data1');
-INSERT INTO bar_rest_catalog.e2e.bar_table (id, data, foo_id) VALUES (10, 'bar_data_10', 1);
+INSERT INTO foo_rest_catalog.foo.foo_table (id, data) VALUES (1, 'data1');
+INSERT INTO foo_rest_catalog.foo.foo_table (id, data) VALUES (2, 'data2');
+INSERT INTO bar_rest_catalog.bar.bar_table (id, data, foo_id) VALUES (10, 'bar_data_10', 1);
 
 -- the multi catalog query: a join across the two catalogs.
 -- The marker in the result is asserted by e2e/run.sh.
 SELECT CONCAT('E2E_JOIN_ROWS=', CAST(COUNT(*) AS STRING)) AS joined_rows,
-       MAX(data) AS joined_data
+       MAX(bar.data) AS joined_bar_data,
+       MAX(foo.data) AS joined_foo_data
 FROM
-  bar_rest_catalog.e2e.bar_table AS bar,
-  foo_rest_catalog.e2e.foo_table AS foo
+  bar_rest_catalog.bar.bar_table AS bar,
+  foo_rest_catalog.foo.foo_table AS foo
 WHERE bar.foo_id = foo.id;
