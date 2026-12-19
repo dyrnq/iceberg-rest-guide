@@ -64,6 +64,12 @@ if [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; then
   exit 1
 fi
 
+if [ -z "${MINIO_ROOT_USER:-}" ] || [ -z "${MINIO_ROOT_PASSWORD:-}" ]; then
+  echo "MINIO_ROOT_USER / MINIO_ROOT_PASSWORD are not set." >&2
+  echo "Copy .env.example to .env before running the test." >&2
+  exit 1
+fi
+
 if docker compose version > /dev/null 2>&1; then
   COMPOSE=(docker compose -f "${ROOT_DIR}/docker-compose.yml")
 elif command -v docker-compose > /dev/null 2>&1; then
@@ -222,7 +228,7 @@ object_store_test() {
   mc_ls() {
     # mc_ls <alias> <host>
     docker run --rm --network iceberg_net \
-      -e "MC_HOST_$1=http://minioadmin:minioadmin@$2:9000" \
+      -e "MC_HOST_$1=http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@$2:9000" \
       "${MC_IMAGE}" ls --recursive "$1/warehouse" 2>/dev/null || true
   }
 
