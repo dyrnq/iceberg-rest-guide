@@ -196,6 +196,24 @@ spark_test() {
     /opt/spark/work-dir/spark_e2e.py
 }
 
+# The Flink job reaches the server and the object stores by their service names.
+# The check shows which of them is not reachable when a statement fails.
+flink_network_check() {
+  docker run --rm --network iceberg_net --entrypoint /bin/bash "${FLINK_IMAGE}" -c '
+    for target in foo-silo:9000 bar-silo:9000 gravitino-iceberg-rest:9001; do
+      host="${target%%:*}"
+      port="${target##*:}"
+      if ! getent hosts "${host}" > /dev/null 2>&1; then
+        echo "    ${target} does not resolve"
+      elif timeout 3 bash -c "cat < /dev/null > /dev/tcp/${host}/${port}" 2> /dev/null; then
+        echo "    ${target} is reachable"
+      else
+        echo "    ${target} refuses the connection"
+      fi
+    done
+  '
+}
+
 # flink_sql <jar_dir> <sql file> <expected output>...
 # Runs a Flink SQL script inside the SQL client of the Flink docker image and
 # asserts that every expected marker shows up in its output. The script holds
@@ -232,7 +250,8 @@ flink_sql() {
   rc=$?
   echo "${output}"
   if [ "${rc}" != "0" ]; then
-    echo "the Flink SQL client failed" >&2
+    echo "the Flink SQL client failed, the addresses it can reach:" >&2
+    flink_network_check >&2
     return 1
   fi
 
