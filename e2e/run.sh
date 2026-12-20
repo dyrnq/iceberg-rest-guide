@@ -403,8 +403,10 @@ trino_test() {
   echo "    the catalogs of the cluster: ${catalogs}"
 
   local output rc
+  # ALIGNED prints the rows as a table, the CLI prints them as CSV in the batch
+  # mode. It is the counterpart of the tableau mode of the Flink SQL client.
   output="$(docker exec e2e-trino /usr/bin/trino \
-    --server http://localhost:8080 --file /tmp/e2e.sql 2>&1)"
+    --server http://localhost:8080 --output-format ALIGNED --file /tmp/e2e.sql 2>&1)"
   rc=$?
   echo "${output}"
 
