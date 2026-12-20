@@ -21,13 +21,14 @@ CATALOGS = ("foo", "bar")
 
 # the tables the suites create
 TABLES = {
-    "foo": [("e2e_db", "e2e_table_foo"), ("foo", "foo_table"), ("foo", "bar_table")],
+    "foo": [("e2e_db", "e2e_table_foo"), ("foo", "foo_table"), ("foo", "bar_table"),
+            ("trino_ns", "trino_table")],
     "bar": [("e2e_db", "e2e_table_bar"), ("bar", "bar_table"), ("bar", "foo_table")],
 }
 
 # the namespaces the suites create
 NAMESPACES = {
-    "foo": ["e2e_db", "foo", "bar"],
+    "foo": ["e2e_db", "foo", "bar", "trino_ns"],
     "bar": ["e2e_db", "foo", "bar"],
 }
 
