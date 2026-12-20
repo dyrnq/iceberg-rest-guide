@@ -46,8 +46,12 @@ SKIP_SPARK="${SKIP_SPARK:-0}"
 SKIP_FLINK="${SKIP_FLINK:-0}"
 
 MC_IMAGE="${MC_IMAGE:-docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z}"
-FLINK_IMAGE="${FLINK_IMAGE:-apache/flink:1.20-scala_2.12-java17}"
-SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:3.5.9-scala2.12-java17-python3-ubuntu}"
+# The clients speak the Iceberg REST protocol, they do not have to run the same
+# Iceberg version as the server. Their runtime has to match the engine though:
+# the Spark runtime is published per Spark and Scala version, the Flink runtime
+# per Flink version.
+FLINK_IMAGE="${FLINK_IMAGE:-apache/flink:2.3.1-scala_2.12-java17}"
+SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:4.1.4-scala2.13-java17-python3-ubuntu}"
 
 # the addresses the clients use inside the compose network
 CONTAINER_REST_URI="${CONTAINER_REST_URI:-http://gravitino-iceberg-rest:9001/iceberg}"
@@ -59,15 +63,19 @@ maven_mirrors=(
   "https://maven.aliyun.com/repository/public"
 )
 
-ICEBERG_VERSION="${ICEBERG_VERSION:-1.11.0}"
-ICEBERG_SPARK_SCALA="${ICEBERG_SPARK_SCALA:-3.5_2.12}"
+ICEBERG_VERSION="${ICEBERG_VERSION:-1.12.0}"
+ICEBERG_SPARK_SCALA="${ICEBERG_SPARK_SCALA:-4.1_2.13}"
+# The Flink runtime is published per Flink version, 2.3 is the one of the image
+# above.
+ICEBERG_FLINK_VERSION="${ICEBERG_FLINK_VERSION:-2.3}"
 # The Iceberg catalog of Flink builds a Hadoop configuration, the Flink image
-# only has the shaded Hadoop, so the real classes have to be added.
-HADOOP_VERSION="${HADOOP_VERSION:-3.3.6}"
+# only has the shaded Hadoop, so the real classes have to be added. They are the
+# version Iceberg is built against.
+HADOOP_VERSION="${HADOOP_VERSION:-3.4.3}"
 LOG_DIR="${LOG_DIR:-${ROOT_DIR}/e2e/logs}"
 
 export REST_URI FOO_S3_ENDPOINT BAR_S3_ENDPOINT S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
-export ICEBERG_VERSION HADOOP_VERSION FLINK_IMAGE
+export ICEBERG_VERSION ICEBERG_FLINK_VERSION HADOOP_VERSION FLINK_IMAGE
 
 if [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; then
   echo "S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not set." >&2
@@ -210,12 +218,12 @@ flink_sql() {
   shift 2
 
   # the versioned names the jars are cached under and the cluster mounts
-  local flink_rt="${jar_dir}/iceberg-flink-runtime-1.20-${ICEBERG_VERSION}.jar"
+  local flink_rt="${jar_dir}/iceberg-flink-runtime-${ICEBERG_FLINK_VERSION}-${ICEBERG_VERSION}.jar"
   local aws_bundle="${jar_dir}/iceberg-aws-bundle-${ICEBERG_VERSION}.jar"
   local hadoop_api="${jar_dir}/hadoop-client-api-${HADOOP_VERSION}.jar"
   local hadoop_rt="${jar_dir}/hadoop-client-runtime-${HADOOP_VERSION}.jar"
 
-  download_jar "org/apache/iceberg" "iceberg-flink-runtime-1.20" \
+  download_jar "org/apache/iceberg" "iceberg-flink-runtime-${ICEBERG_FLINK_VERSION}" \
     "${ICEBERG_VERSION}" "${flink_rt}" || return 1
   download_jar "org/apache/iceberg" "iceberg-aws-bundle" \
     "${ICEBERG_VERSION}" "${aws_bundle}" || return 1

@@ -144,8 +144,16 @@ log files survive a restart of the container.
 | `e2e/spark/spark_e2e.py` | the Spark test, ported from [spark-scala-example](https://github.com/dyrnq/spark-scala-example) `sample/IcebergRestMultiSupportSimple.scala`: the same catalog setup (`catalog-impl=org.apache.iceberg.rest.RESTCatalog`, catalog addressed with `prefix`), the same tables (`foo.foo_table` and `bar.bar_table`) and the same **join across the two catalogs** |
 | `e2e/run.sh` | finally checks that every catalog wrote its data into its own object store |
 
-The Flink test runs in the SQL client of the `apache/flink` image. The Spark test runs with
-`spark-submit`, or in the `apache/spark` image when there is no local Spark installation.
+The Flink test runs in the SQL client of the `apache/flink` image (Flink 2.3). The Spark test runs
+with `spark-submit`, or in the `apache/spark` image (Spark 4.1) when there is no local Spark
+installation.
+
+The clients talk to the server over the Iceberg REST protocol, so they do not have to run the same
+Iceberg version as the server (Gravitino 2.0.0 bundles Iceberg 1.11.0). Their runtime has to match
+their engine though: the Spark runtime is published per Spark and Scala version, the Flink runtime
+per Flink version. The versions are in `e2e/run.sh` and can be overridden with the environment
+(`FLINK_IMAGE`, `SPARK_IMAGE`, `ICEBERG_VERSION`, `ICEBERG_SPARK_SCALA`, `ICEBERG_FLINK_VERSION`
+and `HADOOP_VERSION`).
 
 Both clients address the catalog with the `prefix` option, the way the two samples do it. The
 `warehouse` option (the way the Gravitino documentation describes it) is covered by
