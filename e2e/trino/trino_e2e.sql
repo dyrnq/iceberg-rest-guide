@@ -10,10 +10,19 @@
 --
 -- The markers in the results are asserted by e2e/run.sh.
 
+-- the data of both tables, the join across the two catalogs is below
+SELECT * FROM bar.bar.bar_table;
+SELECT * FROM foo.foo.foo_table;
+
 -- the multi catalog query: a join across the two catalogs
 SELECT CONCAT('E2E_TRINO_JOIN_ROWS=', CAST(COUNT(*) AS VARCHAR)) AS joined_rows,
        MAX(bar.data) AS joined_bar_data,
        MAX(foo.data) AS joined_foo_data
+FROM bar.bar.bar_table AS bar
+JOIN foo.foo.foo_table AS foo ON bar.foo_id = foo.id;
+
+-- the rows of the join, the query above only counts them
+SELECT bar.data AS bar_data, foo.data AS foo_data
 FROM bar.bar.bar_table AS bar
 JOIN foo.foo.foo_table AS foo ON bar.foo_id = foo.id;
 
@@ -40,3 +49,6 @@ FROM foo.trino_ns.trino_table WHERE category = 'books';
 SELECT CONCAT('E2E_TRINO_WRITE_ROWS=', CAST(COUNT(*) AS VARCHAR)) AS written_rows,
        MAX(data) AS written_data
 FROM foo.trino_ns.trino_table;
+
+-- the rows that Trino wrote
+SELECT * FROM foo.trino_ns.trino_table;
