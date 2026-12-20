@@ -19,26 +19,34 @@ REST_URI = os.environ.get("REST_URI", "http://localhost:29001/iceberg").rstrip("
 
 CATALOGS = ("foo", "bar")
 
-# the tables the suites create
+# The tables the suites create. The registered table of the conformance suite
+# shares its metadata with the table it was registered from, it is dropped
+# before that one.
 TABLES = {
     "foo": [("e2e_db", "e2e_table_foo"), ("e2e_db", "e2e_cap_foo"),
+            ("e2e_conf", "e2e_conf_reg_foo"), ("e2e_conf", "e2e_conf_renamed_foo"),
+            ("e2e_conf", "e2e_conf_foo"),
             ("foo", "foo_table"), ("foo", "bar_table"),
             ("foo", "spark_feature_table"), ("foo_feature", "flink_feature_table"),
             ("trino_ns", "trino_table")],
     "bar": [("e2e_db", "e2e_table_bar"), ("e2e_db", "e2e_cap_bar"),
+            ("e2e_conf", "e2e_conf_reg_bar"), ("e2e_conf", "e2e_conf_renamed_bar"),
+            ("e2e_conf", "e2e_conf_bar"),
             ("bar", "bar_table"), ("bar", "foo_table")],
 }
 
-# the views the suites create
+# the views the suites create, the registered view comes first as well
 VIEWS = {
-    "foo": [("e2e_db", "e2e_view_foo")],
-    "bar": [("e2e_db", "e2e_view_bar")],
+    "foo": [("e2e_db", "e2e_view_foo"),
+            ("e2e_conf", "e2e_conf_view_reg_foo"), ("e2e_conf", "e2e_conf_view_foo")],
+    "bar": [("e2e_db", "e2e_view_bar"),
+            ("e2e_conf", "e2e_conf_view_reg_bar"), ("e2e_conf", "e2e_conf_view_bar")],
 }
 
 # the namespaces the suites create
 NAMESPACES = {
-    "foo": ["e2e_db", "foo", "bar", "foo_feature", "trino_ns"],
-    "bar": ["e2e_db", "foo", "bar"],
+    "foo": ["e2e_db", "e2e_conf", "foo", "bar", "foo_feature", "trino_ns"],
+    "bar": ["e2e_db", "e2e_conf", "foo", "bar"],
 }
 
 
@@ -58,6 +66,24 @@ def request(method, path):
         return 0
 
 
+def drop_table(catalog, namespace, table):
+    """Drop a table and the data files of it.
+
+    The server has to read the metadata of the table to delete the data files
+    of it, so a table whose metadata file is gone from the object store
+    answers 500. The drop without the purge works in that case, the table
+    leaves the catalog and its data files stay where they are.
+    """
+    status = request(
+        "DELETE",
+        f"/v1/{catalog}/namespaces/{namespace}/tables/{table}?purgeRequested=true")
+    if status == 500:
+        print(f"  warn - the metadata of {catalog}.{namespace}.{table} is gone, "
+              f"the table is dropped without the purge", flush=True)
+        status = request("DELETE", f"/v1/{catalog}/namespaces/{namespace}/tables/{table}")
+    return status
+
+
 def main():
     print(f"cleaning up {REST_URI}", flush=True)
     for catalog in CATALOGS:
@@ -67,9 +93,7 @@ def main():
             print(f"  drop view {catalog}.{namespace}.{view} -> {status}", flush=True)
         for namespace, table in TABLES[catalog]:
             # purgeRequested deletes the data files of the table as well
-            status = request(
-                "DELETE",
-                f"/v1/{catalog}/namespaces/{namespace}/tables/{table}?purgeRequested=true")
+            status = drop_table(catalog, namespace, table)
             print(f"  drop {catalog}.{namespace}.{table} -> {status}", flush=True)
         for namespace in NAMESPACES[catalog]:
             status = request("DELETE", f"/v1/{catalog}/namespaces/{namespace}")
