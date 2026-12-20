@@ -21,13 +21,22 @@ CATALOGS = ("foo", "bar")
 
 # the tables the suites create
 TABLES = {
-    "foo": [("e2e_db", "e2e_table_foo"), ("foo", "foo_table"), ("foo", "bar_table")],
-    "bar": [("e2e_db", "e2e_table_bar"), ("bar", "bar_table"), ("bar", "foo_table")],
+    "foo": [("e2e_db", "e2e_table_foo"), ("e2e_db", "e2e_cap_foo"),
+            ("foo", "foo_table"), ("foo", "bar_table"),
+            ("foo", "spark_feature_table"), ("foo_feature", "flink_feature_table")],
+    "bar": [("e2e_db", "e2e_table_bar"), ("e2e_db", "e2e_cap_bar"),
+            ("bar", "bar_table"), ("bar", "foo_table")],
+}
+
+# the views the suites create
+VIEWS = {
+    "foo": [("e2e_db", "e2e_view_foo")],
+    "bar": [("e2e_db", "e2e_view_bar")],
 }
 
 # the namespaces the suites create
 NAMESPACES = {
-    "foo": ["e2e_db", "foo", "bar"],
+    "foo": ["e2e_db", "foo", "bar", "foo_feature"],
     "bar": ["e2e_db", "foo", "bar"],
 }
 
@@ -51,6 +60,10 @@ def request(method, path):
 def main():
     print(f"cleaning up {REST_URI}", flush=True)
     for catalog in CATALOGS:
+        # the views come first, they read the tables
+        for namespace, view in VIEWS[catalog]:
+            status = request("DELETE", f"/v1/{catalog}/namespaces/{namespace}/views/{view}")
+            print(f"  drop view {catalog}.{namespace}.{view} -> {status}", flush=True)
         for namespace, table in TABLES[catalog]:
             # purgeRequested deletes the data files of the table as well
             status = request(
