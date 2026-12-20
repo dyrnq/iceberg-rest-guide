@@ -30,6 +30,9 @@ FOO_DB = "foo"
 BAR_DB = "bar"
 FOO_TABLE = "foo_rest_catalog.foo.foo_table"
 BAR_TABLE = "bar_rest_catalog.bar.bar_table"
+# the table of the Iceberg features: it is partitioned, its schema is changed and
+# it is read as of one of its snapshots
+FEATURE_TABLE = "foo_rest_catalog.foo.spark_feature_table"
 
 FAILURES = []
 
@@ -82,6 +85,7 @@ def write_and_read(spark):
     for catalog, database in (("foo_rest_catalog", FOO_DB), ("bar_rest_catalog", BAR_DB)):
         spark.sql(f"DROP TABLE IF EXISTS {catalog}.{database}.foo_table")
         spark.sql(f"DROP TABLE IF EXISTS {catalog}.{database}.bar_table")
+        spark.sql(f"DROP TABLE IF EXISTS {catalog}.{database}.spark_feature_table")
         spark.sql(f"DROP NAMESPACE IF EXISTS {catalog}.{database}")
         spark.sql(f"CREATE NAMESPACE {catalog}.{database}")
 
@@ -146,12 +150,66 @@ def run_isolation_test(spark):
           f"got exists={exists}")
 
 
+def feature_table_test(spark):
+    """The Iceberg features with a real client: partitions, a changed schema and a
+    read as of one of the snapshots.
+
+    The table is partitioned by a bucket and by a column, a column is added to it
+    and the table is read as of the snapshot that was taken before that change.
+    """
+    print("the Iceberg features of the table", flush=True)
+    spark.sql(f"DROP TABLE IF EXISTS {FEATURE_TABLE}")
+    spark.sql(f"CREATE TABLE {FEATURE_TABLE} (id BIGINT, category STRING, data STRING) "
+              "USING iceberg PARTITIONED BY (bucket(16, id), category)")
+
+    spark.sql(f"INSERT INTO {FEATURE_TABLE} VALUES (1, 'books', 'book_1')")
+    spark.sql(f"INSERT INTO {FEATURE_TABLE} VALUES (2, 'music', 'music_2')")
+
+    rows = spark.sql(f"SELECT id, category, data FROM {FEATURE_TABLE} ORDER BY id").collect()
+    check(len(rows) == 2 and rows[0]["data"] == "book_1" and rows[1]["data"] == "music_2",
+          "[foo] the rows of the partitioned table are read back",
+          f"got {rows}")
+
+    rows = spark.sql(f"SELECT id FROM {FEATURE_TABLE} WHERE category = 'books'").collect()
+    check(len(rows) == 1 and rows[0]["id"] == 1,
+          "[foo] the rows of one partition are read back",
+          f"got {rows}")
+
+    # the newest snapshot of the table, it is the state before the column is added
+    snapshots = spark.sql(
+        f"SELECT snapshot_id FROM {FEATURE_TABLE}.snapshots ORDER BY committed_at DESC LIMIT 1"
+    ).collect()
+    if not check(len(snapshots) == 1,
+                 "[foo] the table has a snapshot",
+                 f"got {snapshots}"):
+        return
+    snapshot_id = snapshots[0]["snapshot_id"]
+
+    spark.sql(f"ALTER TABLE {FEATURE_TABLE} ADD COLUMNS (extra STRING)")
+
+    rows = spark.sql(f"SELECT extra FROM {FEATURE_TABLE}").collect()
+    check(all(row["extra"] is None for row in rows),
+          "[foo] the new column is part of the schema, the old rows have no value",
+          f"got {rows}")
+
+    # the snapshot of before the change does not have the new column yet
+    old = spark.sql(f"SELECT * FROM {FEATURE_TABLE} VERSION AS OF {snapshot_id}")
+    check("extra" not in old.columns,
+          "[foo] the table of the older snapshot does not have the new column",
+          f"got {old.columns}")
+    rows = old.collect()
+    check(len(rows) == 2,
+          "[foo] the rows of the older snapshot are read back",
+          f"got {rows}")
+
+
 def cleanup(spark):
     print("cleanup", flush=True)
     for catalog, database in (("foo_rest_catalog", FOO_DB), ("bar_rest_catalog", BAR_DB)):
         try:
             spark.sql(f"DROP TABLE IF EXISTS {catalog}.{database}.foo_table")
             spark.sql(f"DROP TABLE IF EXISTS {catalog}.{database}.bar_table")
+            spark.sql(f"DROP TABLE IF EXISTS {catalog}.{database}.spark_feature_table")
             spark.sql(f"DROP NAMESPACE IF EXISTS {catalog}.{database}")
         except Exception as err:  # noqa: BLE001 - cleanup must not mask failures
             print(f"  warn - cleanup of '{catalog}' failed: {err}", flush=True)
@@ -168,6 +226,7 @@ def main():
         write_and_read(spark)
         join_across_catalogs(spark)
         run_isolation_test(spark)
+        feature_table_test(spark)
     finally:
         cleanup(spark)
         spark.stop()

@@ -140,9 +140,10 @@ log files survive a restart of the container.
 | suite | what it does |
 | --- | --- |
 | `e2e/rest_e2e.py` | drives the Iceberg REST API directly (standard library only): both catalogs are served, they are bound to different object stores, namespace and table CRUD works and the catalogs are isolated |
-| `e2e/flink/flink_e2e.sql` | the Flink multi catalog test, ported from [flink-coding](https://github.com/dyrnq/flink-coding) `sample/IcebergRestCatalogMultiSupport.scala`: two Iceberg REST catalogs on one server, tables in both of them and a **join across the two catalogs** |
+| `e2e/iceberg_e2e.py` | the Iceberg features over the REST protocol: a **partitioned table** (the partition spec comes back), a **changed schema** (`add-schema` + `set-current-schema`), the **snapshots** of a table, a read **as of one of its snapshots** (time travel) and a **view** |
+| `e2e/flink/flink_e2e.sql` | the Flink multi catalog test, ported from [flink-coding](https://github.com/dyrnq/flink-coding) `sample/IcebergRestCatalogMultiSupport.scala`: two Iceberg REST catalogs on one server, tables in both of them, a **partitioned table** and a **join across the two catalogs** |
 | `e2e/trino/trino_e2e.sql` | the Trino test: a federated engine that queries both catalogs of the stack with **one query**, the **join across the two catalogs** over the tables the Flink test wrote, the **isolation of the catalogs** and a **write** of a **partitioned table** into the `foo` catalog |
-| `e2e/spark/spark_e2e.py` | the Spark test, ported from [spark-scala-example](https://github.com/dyrnq/spark-scala-example) `sample/IcebergRestMultiSupportSimple.scala`: the same catalog setup (`catalog-impl=org.apache.iceberg.rest.RESTCatalog`, catalog addressed with `prefix`), the same tables (`foo.foo_table` and `bar.bar_table`) and the same **join across the two catalogs** |
+| `e2e/spark/spark_e2e.py` | the Spark test, ported from [spark-scala-example](https://github.com/dyrnq/spark-scala-example) `sample/IcebergRestMultiSupportSimple.scala`: the same catalog setup (`catalog-impl=org.apache.iceberg.rest.RESTCatalog`, catalog addressed with `prefix`), the same tables (`foo.foo_table` and `bar.bar_table`), the same **join across the two catalogs** and the Iceberg features with a real client: a **partitioned table**, a **column added to it** and a read **as of the snapshot before that change** |
 | `e2e/run.sh` | finally checks that every catalog wrote its data into its own object store |
 
 The Flink test runs in the SQL client of the `apache/flink` image (Flink 2.3). The Spark test runs
@@ -166,12 +167,13 @@ Every suite is self contained: it writes its own data into the `foo` and `bar` c
 it. The multi catalog of the stack is the one of the compose file, the `foo` and the `bar`
 catalog.
 
-The suites run in this order: `rest`, `flink`, `trino`, `spark`. The Trino test joins the tables
-of the Flink test, so it runs after it. The Spark test runs last, it drops the tables of the Flink
-test in its cleanup.
+The suites run in this order: `rest`, `flink`, `iceberg`, `trino`, `spark`. The Flink test runs before
+the Iceberg test, the snapshots and the time travel need a table that carries data and only a
+table that was written to has snapshots. The Trino test joins the tables of the Flink test, so it
+runs after it. The Spark test runs last, it drops the tables of the Flink test in its cleanup.
 
-Skipping a suite: `SKIP_SPARK=1`, `SKIP_FLINK=1` and `SKIP_TRINO=1`. The Spark test is skipped
-automatically when `spark-submit` is not available, the Trino test is skipped with the Flink test,
-it joins the tables of it. `KEEP_STACK=1` keeps the stack running after the test.
+Skipping a suite: `SKIP_SPARK=1`, `SKIP_FLINK=1`, `SKIP_ICEBERG=1` and `SKIP_TRINO=1`. The Spark
+test is skipped automatically when `spark-submit` is not available, the Trino test is skipped with
+the Flink test, it joins the tables of it. `KEEP_STACK=1` keeps the stack running after the test.
 
 The same tests run on every push and pull request, see `.github/workflows/e2e.yml`.
