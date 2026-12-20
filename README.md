@@ -1,10 +1,15 @@
 # iceberg-rest-guide
 
-this project is POC of gravitino iceberg-rest-server multi-catalog-support. see <https://gravitino.apache.org/docs/2.0.0/iceberg-rest-service/#multi-catalog-support>.
+This project is a POC of the multi catalog support of the Gravitino `iceberg-rest-server`, see
+<https://gravitino.apache.org/docs/2.0.0/iceberg-rest-service/#multi-catalog-support>.
+
+One server serves two Iceberg REST catalogs, `foo` and `bar`. Every catalog has its own metadata
+store and its own object store, so the catalogs stay isolated and a client can query them with one
+query.
 
 ## credentials
 
-the stack reads its credentials from the environment, they are described in `.env.example`:
+The stack reads its credentials from the environment, they are described in `.env.example`:
 
 ```bash
 cp .env.example .env
@@ -18,65 +23,87 @@ The passwords are only applied when the volumes are created. After you changed o
 the volumes of the stack to start over:
 
 ```bash
-docker compose down --volumes
+./launch.sh --remove-volumes
 ```
 
-run
+## versions
+
+The versions of the images and of the jars are in `versions.env`, it is the only place where they
+are written down. `launch.sh` and `e2e/run.sh` load that file and export the variables, the
+compose files read them from the environment. A value of the environment wins over the file, so one
+image can be replaced for a single run:
+
+```bash
+GRAVITINO_IMAGE=apache/gravitino-iceberg-rest:2.0.1 ./launch.sh
+```
+
+| variable | what it is |
+| --- | --- |
+| `SILO_IMAGE` | the object store of the two catalogs (PGSTY Silo) |
+| `MC_IMAGE` | the client of the object store, it creates the bucket and the service account |
+| `POSTGRES_IMAGE` | the metadata store of the two catalogs |
+| `GRAVITINO_IMAGE` | the Iceberg REST server |
+| `FLINK_IMAGE` | the Flink cluster of the end-to-end test |
+| `SPARK_IMAGE` | the Spark client of the end-to-end test |
+| `TRINO_IMAGE` | the Trino cluster of the end-to-end test |
+| `ICEBERG_VERSION` | the version of the Iceberg runtime of the clients |
+| `ICEBERG_SPARK_SCALA` | the Spark and Scala version the Iceberg runtime is published for |
+| `ICEBERG_FLINK_VERSION` | the Flink version the Iceberg runtime is published for |
+| `HADOOP_VERSION` | the Hadoop version of the Flink client |
+
+## run
 
 ```bash
 ./launch.sh
 ```
 
-see docker-compose.yml,there are two silo(foo- and bar-) and two postgres(foo- and bar-)
+The stack starts in the background, `./launch.sh --foreground` follows its logs.
+`./launch.sh --remove` stops it and keeps the volumes, `./launch.sh --remove-volumes` stops it and
+deletes the data. Every other argument is a command of docker compose, `./launch.sh ps` shows the
+containers:
 
-```bash
-    image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z
-    container_name: foo-silo
-    image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z
-    container_name: bar-silo
-    image: postgres:12.14
-    container_name: foo-postgres
-    image: postgres:12.14
-    container_name: bar-postgres
-    image: apache/gravitino-iceberg-rest:2.0.0
-    container_name: gravitino-iceberg-rest
-    image: docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z
-    container_name: foo-silo-init
-    image: docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z
-    container_name: bar-silo-init
+```console
+$ ./launch.sh ps -a
+NAME                     IMAGE                                               COMMAND                  SERVICE                  CREATED         STATUS                     PORTS
+bar-postgres             postgres:12.14                                      "docker-entrypoint.s…"   bar-postgres             3 minutes ago   Up 3 minutes (healthy)     0.0.0.0:25432->5432/tcp
+bar-silo                 docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z   "/usr/bin/docker-ent…"   bar-silo                 3 minutes ago   Up 3 minutes (healthy)     0.0.0.0:9200->9000/tcp, 0.0.0.0:9201->9001/tcp
+bar-silo-init            docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z     "/bin/sh -c ' mc adm…"   bar-silo-init            3 minutes ago   Exited (0) 3 minutes ago
+foo-postgres             postgres:12.14                                      "docker-entrypoint.s…"   foo-postgres             3 minutes ago   Up 3 minutes (healthy)     0.0.0.0:5432->5432/tcp
+foo-silo                 docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z   "/usr/bin/docker-ent…"   foo-silo                 3 minutes ago   Up 3 minutes (healthy)     0.0.0.0:9000-9001->9000-9001/tcp
+foo-silo-init            docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z     "/bin/sh -c ' mc adm…"   foo-silo-init            3 minutes ago   Exited (0) 3 minutes ago
+gravitino-iceberg-rest   apache/gravitino-iceberg-rest:2.0.0                 "/gravitino-iceberg-…"   gravitino-iceberg-rest   3 minutes ago   Up 2 minutes (healthy)     0.0.0.0:29001->9001/tcp
 ```
 
-```bash
-docker compose ps
-NAME                     IMAGE                                            COMMAND                  SERVICE                  CREATED          STATUS                    PORTS
-bar-postgres             postgres:12.14                                   "docker-entrypoint.s…"   bar-postgres             17 seconds ago   Up 17 seconds (healthy)   0.0.0.0:25432->5432/tcp
-bar-silo                 pgsty/silo                                       "/usr/bin/silo"          bar-silo                 17 seconds ago   Up 17 seconds (healthy)   0.0.0.0:9200->9000/tcp
-bar-silo-init            pgsty/mc                                         "mc"                     bar-silo-init            17 seconds ago   Exited (0)                0.0.0.0:0->0/tcp
-foo-postgres             postgres:12.14                                   "docker-entrypoint.s…"   foo-postgres             17 seconds ago   Up 17 seconds (healthy)   0.0.0.0:5432->5432/tcp
-foo-silo                 pgsty/silo                                       "/usr/bin/silo"          foo-silo                 17 seconds ago   Up 17 seconds (healthy)   0.0.0.0:9000->9000/tcp
-foo-silo-init            pgsty/mc                                         "mc"                     foo-silo-init            17 seconds ago   Exited (0)                0.0.0.0:0->0/tcp
-gravitino-iceberg-rest   apache/gravitino-iceberg-rest:2.0.0              "/gravitino-iceberg-…"   gravitino-iceberg-rest   17 seconds ago   Up 6 seconds              0.0.0.0:29001->9001/tcp
-```
+`docker-compose.yml` describes two object stores (`foo-silo` and `bar-silo`), two postgres
+instances (`foo-postgres` and `bar-postgres`) and the Iceberg REST server:
 
+| service | image | what it is |
+| --- | --- | --- |
+| `foo-silo`, `bar-silo` | `${SILO_IMAGE}` | the object store of a catalog |
+| `foo-silo-init`, `bar-silo-init` | `${MC_IMAGE}` | creates the bucket and the service account of a catalog |
+| `foo-postgres`, `bar-postgres` | `${POSTGRES_IMAGE}` | the metadata store of a catalog |
+| `gravitino-iceberg-rest` | `${GRAVITINO_IMAGE}` | the Iceberg REST server, it serves both catalogs |
 
-```bash
+Every catalog is a metadata store and an object store:
+
+```text
 gravitino.iceberg-rest.foo ---> foo-postgres(db=iceberg_rest) ---> foo-silo/warehouse
 gravitino.iceberg-rest.bar ---> bar-postgres(db=iceberg_rest) ---> bar-silo/warehouse
 ```
 
 ## object storage: Silo instead of MinIO
 
-the object stores are [PGSTY Silo](https://silo.pgsty.com) images, a maintained fork of the
+The object stores are [PGSTY Silo](https://silo.pgsty.com) images, a maintained fork of the
 open-source MinIO server (upstream stopped the community distribution). Silo keeps the S3 API,
 the `MINIO_*` environment variables and the `server /data --console-address` CLI, so it is a
 drop-in replacement for `minio/minio`:
 
-```bash
-    image: minio/minio      ->  image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z
-    image: minio/mc        ->  image: docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z
+```text
+    image: minio/minio      ->  image: ${SILO_IMAGE}   (docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z)
+    image: minio/mc        ->  image: ${MC_IMAGE}     (docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z)
 ```
 
-notes:
+Notes:
 
 - the release tag is pinned on purpose, `latest` is available as well
 - the `pgsty/mc` image keeps the `mc` command as entrypoint, the client is also bundled in the
@@ -90,7 +117,7 @@ notes:
 
 ## client configuration
 
-the catalog is selected with the `warehouse` property of the Iceberg REST client, its value is
+The catalog is selected with the `warehouse` property of the Iceberg REST client, its value is
 the catalog name (`foo` / `bar`):
 
 ```bash
@@ -104,30 +131,30 @@ the catalog name (`foo` / `bar`):
 --conf spark.sql.catalog.foo.s3.secret-access-key=${S3_SECRET_ACCESS_KEY}
 ```
 
-the access key and the secret are the ones of the service account the `*-silo-init` containers
+The access key and the secret are the ones of the service account the `*-silo-init` containers
 create, they are in `.env`.
 
-the server only advertises `io-impl`, `client.region`, `s3.endpoint` and `s3.path-style-access`
+The server only advertises `io-impl`, `client.region`, `s3.endpoint` and `s3.path-style-access`
 to the client, the credentials have to be configured on the client side.
 
-spark version [sample/IcebergRestMultiSupportSimple.scala](https://github.com/dyrnq/spark-scala-example/blob/main/src/main/scala/sample/IcebergRestMultiSupportSimple.scala)
-
-flink version [sample/IcebergRestCatalogMultiSupport.scala](https://github.com/dyrnq/flink-coding/blob/main/src/main/scala/sample/IcebergRestCatalogMultiSupport.scala)
-
+The Spark version of the sample is
+[sample/IcebergRestMultiSupportSimple.scala](https://github.com/dyrnq/spark-scala-example/blob/main/src/main/scala/sample/IcebergRestMultiSupportSimple.scala),
+the Flink version is
+[sample/IcebergRestCatalogMultiSupport.scala](https://github.com/dyrnq/flink-coding/blob/main/src/main/scala/sample/IcebergRestCatalogMultiSupport.scala).
 
 Of course, we can also use multiple gravitino-iceberg-rest-server instances for multi-catalog.
 
 ## logs
 
-the server writes its logs twice: to the console (that is what `docker compose logs` shows) and
-into rolling files, 10MB per file, kept for 30 days:
+The server writes its logs twice: to the console (that is what `./launch.sh logs` shows) and into
+rolling files, 10MB per file, kept for 30 days:
 
-```
+```text
 gravitino-iceberg-rest/logs/gravitino-iceberg-rest-server.log
 ```
 
-the directory is mounted into the container (`/opt/gravitino-iceberg-rest-server/logs`), so the
-log files survive a restart of the container.
+The directory is mounted into the container (`/opt/gravitino-iceberg-rest-server/logs`), so the log
+files survive a restart of the container.
 
 ## end-to-end test
 
@@ -154,22 +181,24 @@ that serves both catalogs of the stack.
 The clients talk to the server over the Iceberg REST protocol, so they do not have to run the same
 Iceberg version as the server (Gravitino 2.0.0 bundles Iceberg 1.11.0). Their runtime has to match
 their engine though: the Spark runtime is published per Spark and Scala version, the Flink runtime
-per Flink version. The versions are in `e2e/run.sh` and can be overridden with the environment
+per Flink version. The versions are in `versions.env` and can be overridden with the environment
 (`FLINK_IMAGE`, `SPARK_IMAGE`, `TRINO_IMAGE`, `ICEBERG_VERSION`, `ICEBERG_SPARK_SCALA`,
 `ICEBERG_FLINK_VERSION` and `HADOOP_VERSION`).
+
+The images of the clients are pulled before the suites start, a pull that fails is retried, so a
+hiccup of the registry does not fail a suite in the middle of the run.
 
 The Spark and the Flink client address the catalog with the `prefix` option, the way the two
 samples do it. The `warehouse` option (the way the Gravitino documentation describes it) is
 covered by `e2e/rest_e2e.py`. The Trino test needs both of them, its catalog is selected by the
 `warehouse` of the config request and by the `prefix` of the URLs.
 
-Every suite is self contained: it writes its own data into the `foo` and `bar` catalogs and joins
-it. The multi catalog of the stack is the one of the compose file, the `foo` and the `bar`
-catalog.
+Every suite is self contained: it writes its own data into the `foo` and the `bar` catalog and
+joins it. The multi catalog of the stack is the one of the compose file: `foo` and `bar`.
 
-The suites run in this order: `rest`, `flink`, `iceberg`, `trino`, `spark`. The Flink test runs before
-the Iceberg test, the snapshots and the time travel need a table that carries data and only a
-table that was written to has snapshots. The Trino test joins the tables of the Flink test, so it
+The suites run in this order: `rest`, `flink`, `iceberg`, `trino`, `spark`. The Flink test runs
+before the Iceberg test, the snapshots and the time travel need a table that carries data and only
+a table that was written to has snapshots. The Trino test joins the tables of the Flink test, so it
 runs after it. The Spark test runs last, it drops the tables of the Flink test in its cleanup.
 
 Skipping a suite: `SKIP_SPARK=1`, `SKIP_FLINK=1`, `SKIP_ICEBERG=1` and `SKIP_TRINO=1`. The Spark

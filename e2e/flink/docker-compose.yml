@@ -7,10 +7,13 @@
 # The Iceberg jars are mounted into /opt/flink/lib, so both the jobmanager and
 # the taskmanager have the Iceberg Flink runtime, the AWS SDK and the Hadoop
 # classes on their class path.
+#
+# The image and the jar versions are not written down here, they come from
+# versions.env. e2e/run.sh loads that file and exports the variables.
 
 services:
   jobmanager:
-    image: ${FLINK_IMAGE:-apache/flink:2.3.1-scala_2.12-java17}
+    image: ${FLINK_IMAGE}
     container_name: e2e-flink-jobmanager
     command: jobmanager
     networks:
@@ -21,13 +24,13 @@ services:
         rest.address: 0.0.0.0
         rest.port: 8081
     volumes:
-      - ../.cache/iceberg-flink-runtime-${ICEBERG_FLINK_VERSION:-2.3}-${ICEBERG_VERSION:-1.12.0}.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro
-      - ../.cache/iceberg-aws-bundle-${ICEBERG_VERSION:-1.12.0}.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro
-      - ../.cache/hadoop-client-api-${HADOOP_VERSION:-3.4.3}.jar:/opt/flink/lib/hadoop-client-api.jar:ro
-      - ../.cache/hadoop-client-runtime-${HADOOP_VERSION:-3.4.3}.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro
+      - ../.cache/iceberg-flink-runtime-${ICEBERG_FLINK_VERSION}-${ICEBERG_VERSION}.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro
+      - ../.cache/iceberg-aws-bundle-${ICEBERG_VERSION}.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro
+      - ../.cache/hadoop-client-api-${HADOOP_VERSION}.jar:/opt/flink/lib/hadoop-client-api.jar:ro
+      - ../.cache/hadoop-client-runtime-${HADOOP_VERSION}.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro
 
   taskmanager:
-    image: ${FLINK_IMAGE:-apache/flink:2.3.1-scala_2.12-java17}
+    image: ${FLINK_IMAGE}
     container_name: e2e-flink-taskmanager
     command: taskmanager
     depends_on:
@@ -38,10 +41,10 @@ services:
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
     volumes:
-      - ../.cache/iceberg-flink-runtime-${ICEBERG_FLINK_VERSION:-2.3}-${ICEBERG_VERSION:-1.12.0}.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro
-      - ../.cache/iceberg-aws-bundle-${ICEBERG_VERSION:-1.12.0}.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro
-      - ../.cache/hadoop-client-api-${HADOOP_VERSION:-3.4.3}.jar:/opt/flink/lib/hadoop-client-api.jar:ro
-      - ../.cache/hadoop-client-runtime-${HADOOP_VERSION:-3.4.3}.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro
+      - ../.cache/iceberg-flink-runtime-${ICEBERG_FLINK_VERSION}-${ICEBERG_VERSION}.jar:/opt/flink/lib/iceberg-flink-runtime.jar:ro
+      - ../.cache/iceberg-aws-bundle-${ICEBERG_VERSION}.jar:/opt/flink/lib/iceberg-aws-bundle.jar:ro
+      - ../.cache/hadoop-client-api-${HADOOP_VERSION}.jar:/opt/flink/lib/hadoop-client-api.jar:ro
+      - ../.cache/hadoop-client-runtime-${HADOOP_VERSION}.jar:/opt/flink/lib/hadoop-client-runtime.jar:ro
 
 networks:
   iceberg_net:
