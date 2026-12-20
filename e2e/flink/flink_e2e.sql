@@ -45,6 +45,12 @@ DROP DATABASE IF EXISTS bar_rest_catalog.bar;
 CREATE DATABASE foo_rest_catalog.foo;
 CREATE DATABASE bar_rest_catalog.bar;
 
+-- a partitioned table, it has its own database: the Spark test drops the database
+-- 'foo' and creates it again
+DROP TABLE IF EXISTS foo_rest_catalog.foo_feature.flink_feature_table;
+DROP DATABASE IF EXISTS foo_rest_catalog.foo_feature;
+CREATE DATABASE foo_rest_catalog.foo_feature;
+
 CREATE TABLE foo_rest_catalog.foo.foo_table (
   id INT NOT NULL PRIMARY KEY NOT ENFORCED,
   data STRING
@@ -59,6 +65,21 @@ CREATE TABLE bar_rest_catalog.bar.bar_table (
 INSERT INTO foo_rest_catalog.foo.foo_table (id, data) VALUES (1, 'data1');
 INSERT INTO foo_rest_catalog.foo.foo_table (id, data) VALUES (2, 'data2');
 INSERT INTO bar_rest_catalog.bar.bar_table (id, data, foo_id) VALUES (10, 'bar_data_10', 1);
+
+-- a partitioned table: the partition spec is part of the table metadata, the
+-- rows of a partition are read back from it
+CREATE TABLE foo_rest_catalog.foo_feature.flink_feature_table (
+  id INT,
+  category STRING,
+  data STRING
+) PARTITIONED BY (category);
+
+INSERT INTO foo_rest_catalog.foo_feature.flink_feature_table (id, category, data) VALUES
+  (1, 'books', 'book_1'),
+  (2, 'books', 'book_2'),
+  (3, 'music', 'music_3');
+
+SELECT * FROM foo_rest_catalog.foo_feature.flink_feature_table WHERE category = 'books';
 
 -- the data of both tables, like the sample shows them
 SELECT * FROM bar_rest_catalog.bar.bar_table;

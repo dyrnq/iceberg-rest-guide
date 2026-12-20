@@ -7,10 +7,12 @@
 #   3. runs the REST level checks (e2e/rest_e2e.py)
 #   4. runs the Flink multi catalog test (e2e/flink/flink_e2e.sql), a port of
 #      flink-coding/src/main/scala/sample/IcebergRestCatalogMultiSupport.scala
-#   5. runs the Spark test (e2e/spark/spark_e2e.py), a port of
+#   5. runs the Iceberg feature checks (e2e/iceberg_e2e.py): partitions, schema
+#      evolution, snapshots, time travel and views
+#   6. runs the Spark test (e2e/spark/spark_e2e.py), a port of
 #      spark-scala-example/src/main/scala/sample/IcebergRestMultiSupportSimple.scala
-#   6. verifies that every catalog wrote its data into its own object store
-#   7. tears the stack down again
+#   7. verifies that every catalog wrote its data into its own object store
+#   8. tears the stack down again
 #
 # Every suite runs even when a previous one failed, the exit code tells whether
 # all of them succeeded.
@@ -24,6 +26,7 @@
 #   KEEP_STACK=1         keep the stack running after the test
 #   SKIP_SPARK=1         skip the Spark test
 #   SKIP_FLINK=1         skip the Flink test
+#   SKIP_ICEBERG=1       skip the Iceberg feature test
 
 set -uo pipefail
 
@@ -44,6 +47,7 @@ BAR_S3_ENDPOINT="${BAR_S3_ENDPOINT:-http://localhost:9200}"
 KEEP_STACK="${KEEP_STACK:-0}"
 SKIP_SPARK="${SKIP_SPARK:-0}"
 SKIP_FLINK="${SKIP_FLINK:-0}"
+SKIP_ICEBERG="${SKIP_ICEBERG:-0}"
 
 MC_IMAGE="${MC_IMAGE:-docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z}"
 # The clients speak the Iceberg REST protocol, they do not have to run the same
@@ -403,6 +407,15 @@ if [ "${SKIP_FLINK}" = "1" ]; then
   echo "==> skipping the Flink end-to-end test (SKIP_FLINK=1)"
 else
   run_step "Flink multi catalog end-to-end test" flink_multi_catalog_test "${jar_dir}"
+fi
+
+# The Iceberg feature test runs after the Flink test: the snapshots and the time
+# travel need a table that carries data, only a table that was written to has
+# snapshots.
+if [ "${SKIP_ICEBERG}" = "1" ]; then
+  echo "==> skipping the Iceberg end-to-end test (SKIP_ICEBERG=1)"
+else
+  run_step "Iceberg feature end-to-end test" python3 e2e/iceberg_e2e.py
 fi
 
 if [ "${SKIP_SPARK}" = "1" ]; then
