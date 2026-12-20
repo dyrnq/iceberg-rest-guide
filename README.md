@@ -168,6 +168,7 @@ table below is what Gravitino 2.0.0 answers, the deviations from the specificati
 | `GET /v1/{prefix}/namespaces/{ns}/tables` | 200, **`maxResults` is ignored**, `next-page-token` is `null` | the server pages the answer |
 | `GET /v1/{prefix}/namespaces/{ns}/tables/{t}` | 200, the metadata of the table | the same |
 | `HEAD /v1/{prefix}/namespaces/{ns}/tables/{t}` | 204 | the same |
+| `POST /v1/{prefix}/namespaces/{ns}/tables/{t}` | 200, the requirements of the commit are checked, a commit that lost the race is **409** | the same |
 | `POST /v1/{prefix}/tables/rename` | 204 | the same |
 | `POST /v1/{prefix}/namespaces/{ns}/register` | 200 | the same |
 | `POST /v1/{prefix}/namespaces/{ns}/views` | 200 | the same |
@@ -207,6 +208,59 @@ Two traps of the server, both of them hit when the object store is cleaned by ha
 - the server keeps the metadata of the tables in a cache. A table whose metadata file is gone is
   still served from that cache, while `HEAD` on it answers 500.
 
+## the commit endpoint
+
+`POST /v1/{prefix}/namespaces/{ns}/tables/{t}` commits the changes of a client to a table. The body
+names the table, states what the client has read and lists the updates it wants to apply:
+
+```json
+{
+  "identifier": {"namespace": ["e2e_db"], "name": "e2e_table_foo"},
+  "requirements": [{"type": "assert-ref-snapshot-id", "ref": "main", "snapshot-id": 900}],
+  "updates": [{"action": "set-snapshot-ref", "ref-name": "main", "type": "branch", "snapshot-id": 901}]
+}
+```
+
+The requirements are the optimistic concurrency of the client: they state what the client has read.
+The server checks them against the table it holds and refuses the commit when they do not hold any
+more. It answers 409 `CommitFailedException` then:
+
+| requirement | what it states | the message of the refusal |
+| --- | --- | --- |
+| `assert-create` | the table is new | `Requirement failed: table already exists` |
+| `assert-table-uuid` | the uuid of the table | `Requirement failed: UUID does not match: expected <uuid> != <uuid>` |
+| `assert-last-assigned-field-id` | the last field id of the schema | `Requirement failed: last assigned field id changed: expected id 101 != 1` |
+| `assert-ref-snapshot-id` | the snapshot of a reference | `Requirement failed: branch main has changed: expected id 1000 != 900` |
+
+A requirement the server does not know is a 400 `BadRequestException`, the same way an unknown update
+action is.
+
+The requirement of the reference is the one that keeps the writers apart. It names the reference
+(`ref`, `main` here) and the snapshot the client has worked on (`snapshot-id`):
+
+| the reference | the snapshot of the client | the answer |
+| --- | --- | --- |
+| it is there | the current one | 200 |
+| it is there | another one | 409 `Requirement failed: branch main has changed: expected id 1000 != 900` |
+| it is not there | any | 409 `Requirement failed: branch or tag nope is missing, expected 900` |
+| it is there | none, the client expects a new reference | 409 `Requirement failed: branch main was created concurrently` |
+
+A commit without a requirement is applied as it comes. Two clients that write to the same table at
+the same time are both answered 200, the change of the first one is lost. The 409 is only there for
+the client that states the requirement.
+
+The server understands every update action of the specification: `upgrade-format-version`,
+`add-schema`, `set-current-schema`, `add-spec`, `set-default-spec`, `add-sort-order`,
+`set-default-sort-order`, `add-snapshot`, `set-snapshot-ref`, `remove-snapshots`,
+`remove-snapshot-ref`, `set-location`, `set-properties`, `remove-properties`,
+`remove-partition-specs`, `remove-schemas`, `add-encryption-key` and `remove-encryption-key`. The
+two view actions (`add-view-version`, `set-current-view-version`) are refused for a table, and
+`assign-uuid` does not replace the uuid of a table that exists (the server answers 500
+`IllegalStateException`).
+
+`e2e/concurrency_e2e.py` checks the requirements one by one, the writer that lost the race and the
+two catalogs of the stack, that are written at the same time and do not interfere with each other.
+
 ## logs
 
 The server writes its logs twice: to the console (that is what `./launch.sh logs` shows) and into
@@ -231,6 +285,7 @@ files survive a restart of the container.
 | --- | --- |
 | `e2e/rest_e2e.py` | drives the Iceberg REST API directly (standard library only): both catalogs are served, they are bound to different object stores, namespace and table CRUD works and the catalogs are isolated |
 | `e2e/conformance_e2e.py` | walks the whole REST surface the server advertises in `GET /v1/config` and checks every endpoint of it: the namespaces, the tables, the views, the **rename**, the **register**, the **metrics**, the **plan** and the **error codes** (400, 404, 409). The answers that deviate from the Iceberg REST specification are listed in [the REST surface](#the-rest-surface) |
+| `e2e/concurrency_e2e.py` | the writers that work on the same table at the same time: the **requirements** of a commit (`assert-create`, `assert-table-uuid`, `assert-last-assigned-field-id`, `assert-ref-snapshot-id`), the writer that **lost the race** (it is refused with a 409) and the two catalogs of the stack, that are written at the same time and do not interfere with each other. The findings are in [the commit endpoint](#the-commit-endpoint) |
 | `e2e/iceberg_e2e.py` | the Iceberg features over the REST protocol: a **partitioned table** (the partition spec comes back), a **changed schema** (`add-schema` + `set-current-schema`), the **snapshots** of a table, a read **as of one of its snapshots** (time travel) and a **view** |
 | `e2e/flink/flink_e2e.sql` | the Flink multi catalog test, ported from [flink-coding](https://github.com/dyrnq/flink-coding) `sample/IcebergRestCatalogMultiSupport.scala`: two Iceberg REST catalogs on one server, tables in both of them, a **partitioned table** and a **join across the two catalogs** |
 | `e2e/trino/trino_e2e.sql` | the Trino test: a federated engine that queries both catalogs of the stack with **one query**, the **join across the two catalogs** over the tables the Flink test wrote, the **isolation of the catalogs** and a **write** of a **partitioned table** into the `foo` catalog |
@@ -262,12 +317,13 @@ covered by `e2e/rest_e2e.py`. The Trino test needs both of them, its catalog is 
 Every suite is self contained: it writes its own data into the `foo` and the `bar` catalog and
 joins it. The multi catalog of the stack is the one of the compose file: `foo` and `bar`.
 
-The suites run in this order: `rest`, `conformance`, `flink`, `iceberg`, `trino`, `spark`. The
-conformance suite walks the REST surface, it needs no data, so it runs right after the REST checks.
-The Flink test runs before the Iceberg test, the snapshots and the time travel need a table that
-carries data and only a table that was written to has snapshots. The Trino test joins the tables of
-the Flink test, so it runs after it. The Spark test runs last, it drops the tables of the Flink test
-in its cleanup.
+The suites run in this order: `rest`, `conformance`, `concurrency`, `flink`, `iceberg`, `trino`,
+`spark`. The conformance suite walks the REST surface and the concurrency suite checks the writers
+that work on the same table at the same time, both of them need no data, so they run right after
+the REST checks. The Flink test runs before the Iceberg test, the snapshots and the time travel need
+a table that carries data and only a table that was written to has snapshots. The Trino test joins
+the tables of the Flink test, so it runs after it. The Spark test runs last, it drops the tables of
+the Flink test in its cleanup.
 
 Skipping a suite: `SKIP_SPARK=1`, `SKIP_FLINK=1`, `SKIP_ICEBERG=1` and `SKIP_TRINO=1`. The Spark
 test is skipped automatically when `spark-submit` is not available, the Trino test is skipped with

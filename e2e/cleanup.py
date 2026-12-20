@@ -26,12 +26,14 @@ TABLES = {
     "foo": [("e2e_db", "e2e_table_foo"), ("e2e_db", "e2e_cap_foo"),
             ("e2e_conf", "e2e_conf_reg_foo"), ("e2e_conf", "e2e_conf_renamed_foo"),
             ("e2e_conf", "e2e_conf_foo"),
+            ("e2e_conc", "e2e_conc_foo"),
             ("foo", "foo_table"), ("foo", "bar_table"),
             ("foo", "spark_feature_table"), ("foo_feature", "flink_feature_table"),
             ("trino_ns", "trino_table")],
     "bar": [("e2e_db", "e2e_table_bar"), ("e2e_db", "e2e_cap_bar"),
             ("e2e_conf", "e2e_conf_reg_bar"), ("e2e_conf", "e2e_conf_renamed_bar"),
             ("e2e_conf", "e2e_conf_bar"),
+            ("e2e_conc", "e2e_conc_bar"),
             ("bar", "bar_table"), ("bar", "foo_table")],
 }
 
@@ -45,8 +47,8 @@ VIEWS = {
 
 # the namespaces the suites create
 NAMESPACES = {
-    "foo": ["e2e_db", "e2e_conf", "foo", "bar", "foo_feature", "trino_ns"],
-    "bar": ["e2e_db", "e2e_conf", "foo", "bar"],
+    "foo": ["e2e_db", "e2e_conf", "e2e_conc", "foo", "bar", "foo_feature", "trino_ns"],
+    "bar": ["e2e_db", "e2e_conf", "e2e_conc", "foo", "bar"],
 }
 
 
@@ -78,8 +80,8 @@ def drop_table(catalog, namespace, table):
         "DELETE",
         f"/v1/{catalog}/namespaces/{namespace}/tables/{table}?purgeRequested=true")
     if status == 500:
-        print(f"  warn - the metadata of {catalog}.{namespace}.{table} is gone, "
-              f"the table is dropped without the purge", flush=True)
+        print(f"  warn - the data files of {catalog}.{namespace}.{table} cannot be "
+              f"deleted, the table is dropped without the purge", flush=True)
         status = request("DELETE", f"/v1/{catalog}/namespaces/{namespace}/tables/{table}")
     return status
 
