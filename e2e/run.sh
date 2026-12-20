@@ -7,16 +7,18 @@
 #   3. runs the REST level checks (e2e/rest_e2e.py)
 #   4. runs the conformance checks (e2e/conformance_e2e.py): every endpoint the
 #      server advertises in GET /v1/config, the error codes included
-#   5. runs the Flink multi catalog test (e2e/flink/flink_e2e.sql), a port of
+#   5. runs the concurrent write checks (e2e/concurrency_e2e.py): the writers
+#      that work on the same table at the same time
+#   6. runs the Flink multi catalog test (e2e/flink/flink_e2e.sql), a port of
 #      flink-coding/src/main/scala/sample/IcebergRestCatalogMultiSupport.scala
-#   6. runs the Iceberg feature checks (e2e/iceberg_e2e.py): partitions, schema
+#   7. runs the Iceberg feature checks (e2e/iceberg_e2e.py): partitions, schema
 #      evolution, snapshots, time travel and views
-#   7. runs the Trino test (e2e/trino/trino_e2e.sql), a federated engine that
+#   8. runs the Trino test (e2e/trino/trino_e2e.sql), a federated engine that
 #      queries both catalogs of the stack with one query
-#   8. runs the Spark test (e2e/spark/spark_e2e.py), a port of
+#   9. runs the Spark test (e2e/spark/spark_e2e.py), a port of
 #      spark-scala-example/src/main/scala/sample/IcebergRestMultiSupportSimple.scala
-#   9. verifies that every catalog wrote its data into its own object store
-#  10. tears the stack down again
+#  10. verifies that every catalog wrote its data into its own object store
+#  11. tears the stack down again
 #
 # Every suite runs even when a previous one failed, the exit code tells whether
 # all of them succeeded.
@@ -612,6 +614,11 @@ run_step "REST end-to-end checks" python3 e2e/rest_e2e.py
 # The conformance suite walks the REST surface the server advertises in
 # GET /v1/config. It needs no data, so it runs right after the REST checks.
 run_step "REST conformance checks" python3 e2e/conformance_e2e.py
+
+# The concurrency suite covers the writers that work on the same table at the
+# same time. It needs no data either, it runs right after the conformance
+# checks.
+run_step "concurrent write checks" python3 e2e/concurrency_e2e.py
 
 # The Flink test runs first: the Spark sample joins the tables that the Flink job
 # created, so the Spark test can run the join of the sample over them.
