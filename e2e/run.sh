@@ -9,10 +9,12 @@
 #      flink-coding/src/main/scala/sample/IcebergRestCatalogMultiSupport.scala
 #   5. runs the Iceberg feature checks (e2e/iceberg_e2e.py): partitions, schema
 #      evolution, snapshots, time travel and views
-#   6. runs the Spark test (e2e/spark/spark_e2e.py), a port of
+#   6. runs the Trino test (e2e/trino/trino_e2e.sql), a federated engine that
+#      queries both catalogs of the stack with one query
+#   7. runs the Spark test (e2e/spark/spark_e2e.py), a port of
 #      spark-scala-example/src/main/scala/sample/IcebergRestMultiSupportSimple.scala
-#   7. verifies that every catalog wrote its data into its own object store
-#   8. tears the stack down again
+#   8. verifies that every catalog wrote its data into its own object store
+#   9. tears the stack down again
 #
 # Every suite runs even when a previous one failed, the exit code tells whether
 # all of them succeeded.
@@ -27,6 +29,7 @@
 #   SKIP_SPARK=1         skip the Spark test
 #   SKIP_FLINK=1         skip the Flink test
 #   SKIP_ICEBERG=1       skip the Iceberg feature test
+#   SKIP_TRINO=1         skip the Trino test
 
 set -uo pipefail
 
@@ -48,6 +51,7 @@ KEEP_STACK="${KEEP_STACK:-0}"
 SKIP_SPARK="${SKIP_SPARK:-0}"
 SKIP_FLINK="${SKIP_FLINK:-0}"
 SKIP_ICEBERG="${SKIP_ICEBERG:-0}"
+SKIP_TRINO="${SKIP_TRINO:-0}"
 
 MC_IMAGE="${MC_IMAGE:-docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z}"
 # The clients speak the Iceberg REST protocol, they do not have to run the same
@@ -56,9 +60,14 @@ MC_IMAGE="${MC_IMAGE:-docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z}"
 # per Flink version.
 FLINK_IMAGE="${FLINK_IMAGE:-apache/flink:2.3.1-scala_2.12-java17}"
 SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:4.1.4-scala2.13-java17-python3-ubuntu}"
+# The Trino image carries the Iceberg plugin, the cluster of the test is a
+# single node of it.
+TRINO_IMAGE="${TRINO_IMAGE:-docker.io/trinodb/trino:484}"
 
 # the addresses the clients use inside the compose network
 CONTAINER_REST_URI="${CONTAINER_REST_URI:-http://gravitino-iceberg-rest:9001/iceberg}"
+CONTAINER_FOO_S3_ENDPOINT="${CONTAINER_FOO_S3_ENDPOINT:-http://foo-silo:9000}"
+CONTAINER_BAR_S3_ENDPOINT="${CONTAINER_BAR_S3_ENDPOINT:-http://bar-silo:9000}"
 
 # Maven Central rate limits the runners of the CI with a 429, so there is a
 # second mirror and every download is retried.
@@ -109,6 +118,9 @@ cleanup() {
   mkdir -p "${LOG_DIR}"
   "${COMPOSE[@]}" logs --no-color --timestamps > "${LOG_DIR}/compose.log" 2>&1 || true
   "${COMPOSE[@]}" ps -a > "${LOG_DIR}/compose-ps.log" 2>&1 || true
+
+  # The Trino cluster is not part of the compose stack, it is removed here.
+  docker rm -f e2e-trino > /dev/null 2>&1 || true
 
   if [ "${KEEP_STACK}" != "1" ]; then
     echo "==> tearing the stack down"
@@ -315,6 +327,87 @@ flink_multi_catalog_test() {
   }
 }
 
+# trino_test <jar_dir> <sql file> <expected output>...
+# Runs a SQL script against a single node Trino cluster of the official image.
+# The cluster is on the compose network, so it reaches the server and the
+# object stores by their service names. No host port is published, so it does
+# not collide with the other stacks of the machine.
+#
+# The properties of the two catalogs hold the placeholders of the endpoints and
+# of the credentials, they are replaced in a copy.
+trino_test() {
+  local jar_dir="$1" sql_file="$2"
+  shift 2
+
+  local catalog_dir="${jar_dir}/trino-catalog"
+  mkdir -p "${catalog_dir}" || return 1
+
+  local catalog
+  for catalog in foo bar; do
+    sed -e "s|\${REST_URI}|${CONTAINER_REST_URI}|g" \
+        -e "s|\${FOO_S3_ENDPOINT}|${CONTAINER_FOO_S3_ENDPOINT}|g" \
+        -e "s|\${BAR_S3_ENDPOINT}|${CONTAINER_BAR_S3_ENDPOINT}|g" \
+        -e "s|\${S3_ACCESS_KEY_ID}|${S3_ACCESS_KEY_ID}|g" \
+        -e "s|\${S3_SECRET_ACCESS_KEY}|${S3_SECRET_ACCESS_KEY}|g" \
+        "${ROOT_DIR}/e2e/trino/catalog/${catalog}.properties" \
+        > "${catalog_dir}/${catalog}.properties" || return 1
+  done
+
+  echo "    starting the Trino cluster"
+  docker rm -f e2e-trino > /dev/null 2>&1 || true
+  docker run -d --name e2e-trino --network iceberg_net \
+    -v "${catalog_dir}:/etc/trino/catalog:ro" \
+    -v "${sql_file}:/tmp/e2e.sql:ro" \
+    "${TRINO_IMAGE}" > /dev/null || return 1
+
+  # The image does not have to be installed, the CLI of the cluster is used to
+  # wait for it. The catalogs are loaded with it, so the query below fails
+  # until they are there.
+  local ready=0 catalogs
+  for _ in $(seq 1 60); do
+    catalogs="$(docker exec e2e-trino /usr/bin/trino \
+      --server http://localhost:8080 --execute "SHOW CATALOGS" 2>/dev/null)"
+    if echo "${catalogs}" | grep -q '"foo"' && echo "${catalogs}" | grep -q '"bar"'; then
+      ready=1
+      break
+    fi
+    sleep 2
+  done
+  if [ "${ready}" != "1" ]; then
+    echo "the Trino cluster did not become ready" >&2
+    docker logs --no-color --tail 80 e2e-trino >&2 || true
+    docker rm -f e2e-trino > /dev/null 2>&1 || true
+    return 1
+  fi
+  echo "    the catalogs of the cluster: ${catalogs}"
+
+  local output rc
+  output="$(docker exec e2e-trino /usr/bin/trino \
+    --server http://localhost:8080 --file /tmp/e2e.sql 2>&1)"
+  rc=$?
+  echo "${output}"
+
+  # the logs of the cluster are the detail behind a failed statement
+  mkdir -p "${LOG_DIR}"
+  echo "${output}" > "${LOG_DIR}/trino-client.log" 2>&1 || true
+  docker logs --no-color --timestamps > "${LOG_DIR}/trino-cluster.log" 2>&1 || true
+
+  docker rm -f e2e-trino > /dev/null 2>&1 || true
+
+  if [ "${rc}" != "0" ]; then
+    echo "the Trino client failed" >&2
+    return 1
+  fi
+
+  local expected
+  for expected in "$@"; do
+    if ! echo "${output}" | grep -q "${expected}"; then
+      echo "the Trino result does not contain '${expected}'" >&2
+      return 1
+    fi
+  done
+}
+
 object_store_test() {
   mc_ls() {
     # mc_ls <alias> <host>
@@ -416,6 +509,22 @@ if [ "${SKIP_ICEBERG}" = "1" ]; then
   echo "==> skipping the Iceberg end-to-end test (SKIP_ICEBERG=1)"
 else
   run_step "Iceberg feature end-to-end test" python3 e2e/iceberg_e2e.py
+fi
+
+# The Trino test runs after the Flink test: it joins the tables the Flink job
+# wrote. Without the Flink test the tables are not there, so the Trino test is
+# skipped with it.
+if [ "${SKIP_TRINO}" = "1" ]; then
+  echo "==> skipping the Trino end-to-end test (SKIP_TRINO=1)"
+elif [ "${SKIP_FLINK}" = "1" ]; then
+  echo "==> skipping the Trino end-to-end test (the Flink test was skipped)"
+else
+  run_step "Trino multi catalog end-to-end test" trino_test "${jar_dir}" \
+    "${ROOT_DIR}/e2e/trino/trino_e2e.sql" \
+    "E2E_TRINO_JOIN_ROWS=1" "bar_data_10" "data1" \
+    "E2E_TRINO_LEAKED_TABLES=0" \
+    "E2E_TRINO_PARTITION_ROWS=2" "book_2" \
+    "E2E_TRINO_WRITE_ROWS=3" "music_3"
 fi
 
 if [ "${SKIP_SPARK}" = "1" ]; then

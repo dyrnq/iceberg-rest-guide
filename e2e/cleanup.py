@@ -23,7 +23,8 @@ CATALOGS = ("foo", "bar")
 TABLES = {
     "foo": [("e2e_db", "e2e_table_foo"), ("e2e_db", "e2e_cap_foo"),
             ("foo", "foo_table"), ("foo", "bar_table"),
-            ("foo", "spark_feature_table"), ("foo_feature", "flink_feature_table")],
+            ("foo", "spark_feature_table"), ("foo_feature", "flink_feature_table"),
+            ("trino_ns", "trino_table")],
     "bar": [("e2e_db", "e2e_table_bar"), ("e2e_db", "e2e_cap_bar"),
             ("bar", "bar_table"), ("bar", "foo_table")],
 }
@@ -36,7 +37,7 @@ VIEWS = {
 
 # the namespaces the suites create
 NAMESPACES = {
-    "foo": ["e2e_db", "foo", "bar", "foo_feature"],
+    "foo": ["e2e_db", "foo", "bar", "foo_feature", "trino_ns"],
     "bar": ["e2e_db", "foo", "bar"],
 }
 
