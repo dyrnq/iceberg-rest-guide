@@ -144,6 +144,69 @@ the Flink version is
 
 Of course, we can also use multiple gravitino-iceberg-rest-server instances for multi-catalog.
 
+## the REST surface
+
+The server answers on the endpoints of the [Iceberg REST
+specification](https://iceberg.apache.org/docs/latest/rest-catalog/). The catalog is selected with the
+prefix of the path (`/v1/foo/...`) or with the `warehouse` parameter of the config endpoint
+(`GET /v1/config?warehouse=foo`).
+
+`e2e/conformance_e2e.py` walks the whole surface and checks the answers, the error codes included. The
+table below is what Gravitino 2.0.0 answers, the deviations from the specification are in **bold**:
+
+| endpoint | Gravitino 2.0.0 | the specification asks for |
+| --- | --- | --- |
+| `GET /v1/config?warehouse=<catalog>` | 200, the defaults of the catalog | the same |
+| `GET /v1/config?prefix=<catalog>` | 200, **the defaults are empty** | the catalog is resolved |
+| `POST /v1/{prefix}/namespaces` | 200 | the same |
+| `GET /v1/{prefix}/namespaces` | 200 | the same |
+| `GET /v1/{prefix}/namespaces/{ns}` | 200, the name and the location of it | the same |
+| `HEAD /v1/{prefix}/namespaces/{ns}` | 204 | the same |
+| `POST /v1/{prefix}/namespaces/{ns}/properties` | 200, **the properties are not stored** | the properties are stored |
+| `GET /v1/{prefix}/namespaces/{ns}/properties` | **405** | the properties of the namespace |
+| `POST /v1/{prefix}/namespaces/{ns}/tables` | 200 | the same |
+| `GET /v1/{prefix}/namespaces/{ns}/tables` | 200, **`maxResults` is ignored**, `next-page-token` is `null` | the server pages the answer |
+| `GET /v1/{prefix}/namespaces/{ns}/tables/{t}` | 200, the metadata of the table | the same |
+| `HEAD /v1/{prefix}/namespaces/{ns}/tables/{t}` | 204 | the same |
+| `POST /v1/{prefix}/tables/rename` | 204 | the same |
+| `POST /v1/{prefix}/namespaces/{ns}/register` | 200 | the same |
+| `POST /v1/{prefix}/namespaces/{ns}/views` | 200 | the same |
+| `GET /v1/{prefix}/namespaces/{ns}/views/{v}` | 200 | the same |
+| `POST /v1/{prefix}/namespaces/{ns}/register-view` | 200 | the same |
+| `POST /v1/{prefix}/namespaces/{ns}/tables/{t}/metrics` | 204 | the metrics of the table |
+| `POST /v1/{prefix}/namespaces/{ns}/tables/{t}/plan` | 200, the plan of the scan | the same |
+| `GET /v1/{prefix}/namespaces/{ns}/tables/{t}/credentials` | **400**, there is no credential provider | the server vends the credentials |
+| `GET /v1/{prefix}/namespaces/{ns}/tables/{t}/branches` | **404** | the branches of the table |
+| `POST /v1/{prefix}/transactions` | **404** | the transactions of the catalog |
+
+The error of an answer carries the type of the exception and the stack trace of the server:
+
+```json
+{
+  "error": {
+    "message": "Table does not exist: e2e_db.no_such_table",
+    "type": "NoSuchTableException",
+    "code": 404,
+    "stack": ["org.apache.iceberg.exceptions.NoSuchTableException: ..."]
+  }
+}
+```
+
+| situation | the answer |
+| --- | --- |
+| a table that does not exist | 404 `NoSuchTableException` |
+| a namespace that does not exist | 404 `NoSuchNamespaceException` |
+| a request the server cannot parse | 400 `BadRequestException` |
+| a namespace that still holds a table | 409 `NamespaceNotEmptyException` |
+
+Two traps of the server, both of them hit when the object store is cleaned by hand:
+
+- a table whose metadata file is gone cannot be dropped with `purgeRequested=true`: the server has to
+  read the metadata to delete the data files, it answers 500 and the table stays in the catalog. A
+  drop without the purge works, `e2e/cleanup.py` falls back to it.
+- the server keeps the metadata of the tables in a cache. A table whose metadata file is gone is
+  still served from that cache, while `HEAD` on it answers 500.
+
 ## logs
 
 The server writes its logs twice: to the console (that is what `./launch.sh logs` shows) and into
@@ -167,6 +230,7 @@ files survive a restart of the container.
 | suite | what it does |
 | --- | --- |
 | `e2e/rest_e2e.py` | drives the Iceberg REST API directly (standard library only): both catalogs are served, they are bound to different object stores, namespace and table CRUD works and the catalogs are isolated |
+| `e2e/conformance_e2e.py` | walks the whole REST surface the server advertises in `GET /v1/config` and checks every endpoint of it: the namespaces, the tables, the views, the **rename**, the **register**, the **metrics**, the **plan** and the **error codes** (400, 404, 409). The answers that deviate from the Iceberg REST specification are listed in [the REST surface](#the-rest-surface) |
 | `e2e/iceberg_e2e.py` | the Iceberg features over the REST protocol: a **partitioned table** (the partition spec comes back), a **changed schema** (`add-schema` + `set-current-schema`), the **snapshots** of a table, a read **as of one of its snapshots** (time travel) and a **view** |
 | `e2e/flink/flink_e2e.sql` | the Flink multi catalog test, ported from [flink-coding](https://github.com/dyrnq/flink-coding) `sample/IcebergRestCatalogMultiSupport.scala`: two Iceberg REST catalogs on one server, tables in both of them, a **partitioned table** and a **join across the two catalogs** |
 | `e2e/trino/trino_e2e.sql` | the Trino test: a federated engine that queries both catalogs of the stack with **one query**, the **join across the two catalogs** over the tables the Flink test wrote, the **isolation of the catalogs** and a **write** of a **partitioned table** into the `foo` catalog |
@@ -185,8 +249,10 @@ per Flink version. The versions are in `versions.env` and can be overridden with
 (`FLINK_IMAGE`, `SPARK_IMAGE`, `TRINO_IMAGE`, `ICEBERG_VERSION`, `ICEBERG_SPARK_SCALA`,
 `ICEBERG_FLINK_VERSION` and `HADOOP_VERSION`).
 
-The images of the clients are pulled before the suites start, a pull that fails is retried, so a
-hiccup of the registry does not fail a suite in the middle of the run.
+The images of the clients are pulled before the suites start, they are pulled in parallel and a
+pull that fails is retried, so a hiccup of the registry does not fail a suite in the middle of the
+run. The jars of the clients are fetched while the images are pulled and the stack starts, they
+are needed by the Flink and the Spark suite only.
 
 The Spark and the Flink client address the catalog with the `prefix` option, the way the two
 samples do it. The `warehouse` option (the way the Gravitino documentation describes it) is
@@ -196,13 +262,17 @@ covered by `e2e/rest_e2e.py`. The Trino test needs both of them, its catalog is 
 Every suite is self contained: it writes its own data into the `foo` and the `bar` catalog and
 joins it. The multi catalog of the stack is the one of the compose file: `foo` and `bar`.
 
-The suites run in this order: `rest`, `flink`, `iceberg`, `trino`, `spark`. The Flink test runs
-before the Iceberg test, the snapshots and the time travel need a table that carries data and only
-a table that was written to has snapshots. The Trino test joins the tables of the Flink test, so it
-runs after it. The Spark test runs last, it drops the tables of the Flink test in its cleanup.
+The suites run in this order: `rest`, `conformance`, `flink`, `iceberg`, `trino`, `spark`. The
+conformance suite walks the REST surface, it needs no data, so it runs right after the REST checks.
+The Flink test runs before the Iceberg test, the snapshots and the time travel need a table that
+carries data and only a table that was written to has snapshots. The Trino test joins the tables of
+the Flink test, so it runs after it. The Spark test runs last, it drops the tables of the Flink test
+in its cleanup.
 
 Skipping a suite: `SKIP_SPARK=1`, `SKIP_FLINK=1`, `SKIP_ICEBERG=1` and `SKIP_TRINO=1`. The Spark
 test is skipped automatically when `spark-submit` is not available, the Trino test is skipped with
 the Flink test, it joins the tables of it. `KEEP_STACK=1` keeps the stack running after the test.
 
-The same tests run on every push and pull request, see `.github/workflows/e2e.yml`.
+The same tests run on every push and pull request, see `.github/workflows/e2e.yml`. The jars of the
+clients (~200 MB) are cached between the runs, so a run does not download them from Maven Central,
+which rate limits the runners of the CI.
