@@ -30,6 +30,9 @@
 #   SKIP_FLINK=1         skip the Flink test
 #   SKIP_ICEBERG=1       skip the Iceberg feature test
 #   SKIP_TRINO=1         skip the Trino test
+#
+# The versions of the images and of the jars are in versions.env, the
+# environment wins over the file.
 
 set -uo pipefail
 
@@ -44,6 +47,19 @@ if [ -f "${ROOT_DIR}/.env" ]; then
   set +a
 fi
 
+# The versions of the stack and of its clients, they are in versions.env. The
+# environment wins over the file, so one image can be replaced for one run:
+#
+#   FLINK_IMAGE=apache/flink:2.4.0 ./e2e/run.sh
+if [ ! -f "${ROOT_DIR}/versions.env" ]; then
+  echo "versions.env is missing, the versions of the stack are unknown." >&2
+  exit 1
+fi
+set -a
+# shellcheck disable=SC1091
+. "${ROOT_DIR}/versions.env"
+set +a
+
 REST_URI="${REST_URI:-http://localhost:29001/iceberg}"
 FOO_S3_ENDPOINT="${FOO_S3_ENDPOINT:-http://localhost:9000}"
 BAR_S3_ENDPOINT="${BAR_S3_ENDPOINT:-http://localhost:9200}"
@@ -52,17 +68,6 @@ SKIP_SPARK="${SKIP_SPARK:-0}"
 SKIP_FLINK="${SKIP_FLINK:-0}"
 SKIP_ICEBERG="${SKIP_ICEBERG:-0}"
 SKIP_TRINO="${SKIP_TRINO:-0}"
-
-MC_IMAGE="${MC_IMAGE:-docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z}"
-# The clients speak the Iceberg REST protocol, they do not have to run the same
-# Iceberg version as the server. Their runtime has to match the engine though:
-# the Spark runtime is published per Spark and Scala version, the Flink runtime
-# per Flink version.
-FLINK_IMAGE="${FLINK_IMAGE:-apache/flink:2.3.1-scala_2.12-java17}"
-SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:4.1.4-scala2.13-java17-python3-ubuntu}"
-# The Trino image carries the Iceberg plugin, the cluster of the test is a
-# single node of it.
-TRINO_IMAGE="${TRINO_IMAGE:-docker.io/trinodb/trino:484}"
 
 # the addresses the clients use inside the compose network
 CONTAINER_REST_URI="${CONTAINER_REST_URI:-http://gravitino-iceberg-rest:9001/iceberg}"
@@ -76,19 +81,9 @@ maven_mirrors=(
   "https://maven.aliyun.com/repository/public"
 )
 
-ICEBERG_VERSION="${ICEBERG_VERSION:-1.12.0}"
-ICEBERG_SPARK_SCALA="${ICEBERG_SPARK_SCALA:-4.1_2.13}"
-# The Flink runtime is published per Flink version, 2.3 is the one of the image
-# above.
-ICEBERG_FLINK_VERSION="${ICEBERG_FLINK_VERSION:-2.3}"
-# The Iceberg catalog of Flink builds a Hadoop configuration, the Flink image
-# only has the shaded Hadoop, so the real classes have to be added. They are the
-# version Iceberg is built against.
-HADOOP_VERSION="${HADOOP_VERSION:-3.4.3}"
 LOG_DIR="${LOG_DIR:-${ROOT_DIR}/e2e/logs}"
 
 export REST_URI FOO_S3_ENDPOINT BAR_S3_ENDPOINT S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY
-export ICEBERG_VERSION ICEBERG_FLINK_VERSION HADOOP_VERSION FLINK_IMAGE
 
 if [ -z "${S3_ACCESS_KEY_ID:-}" ] || [ -z "${S3_SECRET_ACCESS_KEY:-}" ]; then
   echo "S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are not set." >&2
@@ -150,6 +145,32 @@ run_step() {
     echo "--- [FAIL] ${name}"
     failures+=("${name}")
   fi
+}
+
+pull_image() {
+  # pull_image <image>
+  # The clients of the test run in containers, so their images are pulled
+  # before the suites start. A pull that fails halfway leaves the run without
+  # the image, and the registry hiccups are common, so the pull is retried like
+  # the download of the jars.
+  local image="$1"
+  local attempt
+  mkdir -p "${LOG_DIR}"
+  local log
+  log="${LOG_DIR}/pull-$(echo "${image}" | tr '/:' '__').log"
+  for attempt in 1 2 3; do
+    if docker pull "${image}" > "${log}" 2>&1; then
+      echo "    ${image}"
+      return 0
+    fi
+    if [ "${attempt}" = "3" ]; then
+      echo "the image ${image} could not be pulled" >&2
+      tail -n 20 "${log}" >&2 || true
+      return 1
+    fi
+    echo "    the pull of ${image} failed, retrying (${attempt}/3)"
+    sleep 10
+  done
 }
 
 download_jar() {
@@ -461,6 +482,21 @@ for attempt in 1 2 3; do
   echo "    the pull failed, retrying (${attempt}/3)"
   sleep 10
 done
+
+# The clients run in containers, their images are not part of the compose stack.
+# They are pulled here, with a retry, so that a hiccup of the registry does not
+# fail a suite in the middle of the run.
+echo "==> pulling the images of the clients"
+if [ "${SKIP_FLINK}" != "1" ]; then
+  pull_image "${FLINK_IMAGE}" || exit 1
+fi
+if [ "${SKIP_TRINO}" != "1" ] && [ "${SKIP_FLINK}" != "1" ]; then
+  pull_image "${TRINO_IMAGE}" || exit 1
+fi
+# the Spark image is only used when there is no local spark-submit
+if [ "${SKIP_SPARK}" != "1" ] && ! command -v spark-submit > /dev/null 2>&1; then
+  pull_image "${SPARK_IMAGE}" || exit 1
+fi
 
 echo "==> starting the stack"
 if ! "${COMPOSE[@]}" up -d --remove-orphans; then

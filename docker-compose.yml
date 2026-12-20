@@ -1,8 +1,10 @@
 # Object storage is provided by PGSTY Silo (https://silo.pgsty.com), a maintained
 # fork of the open-source MinIO server: same S3 API, same MINIO_* env vars, same
 # `server /data --console-address` CLI, so it is a drop-in replacement for minio/minio.
-#   server image : docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z
-#   client image : docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z  (entrypoint: mc)
+#
+# The images are not written down here, they come from versions.env (the single
+# place with the versions of the stack). launch.sh and e2e/run.sh load that file
+# and export the variables, the compose commands read them from the environment.
 #
 # The credentials come from the environment, copy .env.example to .env before
 # starting the stack:
@@ -10,7 +12,7 @@
 #   cp .env.example .env
 services:
   foo-silo:
-    image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z
+    image: ${SILO_IMAGE}
     restart: always
     container_name: foo-silo
     environment:
@@ -34,7 +36,7 @@ services:
 
 
   bar-silo:
-    image: docker.io/pgsty/silo:RELEASE.2026-12-16T00-00-00Z
+    image: ${SILO_IMAGE}
     restart: always
     container_name: bar-silo
     environment:
@@ -62,7 +64,7 @@ services:
   # bucket always exists by the time the catalog writes to it.
   # The alias is provided through MC_HOST_foo, so the client needs no writable config dir.
   foo-silo-init:
-    image: docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z
+    image: ${MC_IMAGE}
     container_name: foo-silo-init
     restart: "no"
     networks:
@@ -82,7 +84,7 @@ services:
       "
 
   bar-silo-init:
-    image: docker.io/pgsty/mc:RELEASE.2026-12-16T00-00-00Z
+    image: ${MC_IMAGE}
     container_name: bar-silo-init
     restart: "no"
     networks:
@@ -103,7 +105,7 @@ services:
 
 
   foo-postgres:
-    image: postgres:12.14
+    image: ${POSTGRES_IMAGE}
     restart: always
     container_name: foo-postgres
     environment:
@@ -123,7 +125,7 @@ services:
       - foo_postgres_data:/var/lib/postgresql/data
 
   bar-postgres:
-    image: postgres:12.14
+    image: ${POSTGRES_IMAGE}
     restart: always
     container_name: bar-postgres
     environment:
@@ -145,7 +147,7 @@ services:
 
   gravitino-iceberg-rest:
     # https://hub.docker.com/r/apache/gravitino-iceberg-rest/tags
-    image: apache/gravitino-iceberg-rest:2.0.0
+    image: ${GRAVITINO_IMAGE}
     restart: always
     container_name: gravitino-iceberg-rest
     networks:
