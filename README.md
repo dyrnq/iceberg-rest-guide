@@ -249,8 +249,10 @@ per Flink version. The versions are in `versions.env` and can be overridden with
 (`FLINK_IMAGE`, `SPARK_IMAGE`, `TRINO_IMAGE`, `ICEBERG_VERSION`, `ICEBERG_SPARK_SCALA`,
 `ICEBERG_FLINK_VERSION` and `HADOOP_VERSION`).
 
-The images of the clients are pulled before the suites start, a pull that fails is retried, so a
-hiccup of the registry does not fail a suite in the middle of the run.
+The images of the clients are pulled before the suites start, they are pulled in parallel and a
+pull that fails is retried, so a hiccup of the registry does not fail a suite in the middle of the
+run. The jars of the clients are fetched while the images are pulled and the stack starts, they
+are needed by the Flink and the Spark suite only.
 
 The Spark and the Flink client address the catalog with the `prefix` option, the way the two
 samples do it. The `warehouse` option (the way the Gravitino documentation describes it) is
@@ -272,5 +274,5 @@ test is skipped automatically when `spark-submit` is not available, the Trino te
 the Flink test, it joins the tables of it. `KEEP_STACK=1` keeps the stack running after the test.
 
 The same tests run on every push and pull request, see `.github/workflows/e2e.yml`. The jars of the
-clients (~200 MB) are cached between the runs, they are downloaded from Maven Central, which rate
-limits the runners of the CI.
+clients (~200 MB) are cached between the runs, so a run does not download them from Maven Central,
+which rate limits the runners of the CI.

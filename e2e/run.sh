@@ -160,9 +160,10 @@ pull_image() {
   mkdir -p "${LOG_DIR}"
   local log
   log="${LOG_DIR}/pull-$(echo "${image}" | tr '/:' '__').log"
+  echo "    pulling ${image}"
   for attempt in 1 2 3; do
     if docker pull "${image}" > "${log}" 2>&1; then
-      echo "    ${image}"
+      echo "    ${image} is there"
       return 0
     fi
     if [ "${attempt}" = "3" ]; then
@@ -183,23 +184,70 @@ download_jar() {
   fi
   mkdir -p "$(dirname "${target}")"
 
+  # The download goes into a temporary file that is renamed when it is
+  # complete. A jar that was cut in half by an interrupted run would be taken
+  # for a complete one otherwise, and the cache of the CI would keep it.
   local file="${artifact}-${version}.jar"
+  local tmp="${target}.part.$$"
   local mirror attempt
   for mirror in "${maven_mirrors[@]}"; do
     for attempt in 1 2 3; do
       echo "    downloading ${file} from ${mirror} (attempt ${attempt})"
       # Maven Central answers with 429 when it rate limits the runner
       if curl -fsSL --retry 2 --retry-delay 5 --retry-all-errors \
-        -o "${target}" "${mirror}/${path}/${artifact}/${version}/${file}"; then
+        -o "${tmp}" "${mirror}/${path}/${artifact}/${version}/${file}"; then
+        mv "${tmp}" "${target}"
         return 0
       fi
-      rm -f "${target}"
+      rm -f "${tmp}"
       sleep $((attempt * 10))
     done
   done
 
   echo "ERROR: ${file} could not be downloaded" >&2
   return 1
+}
+
+fetch_jars() {
+  # fetch_jars <jar dir>
+  # The jars of the clients are ~200 MB, they are downloaded in parallel and
+  # while the stack starts, so that they are there when the Flink and the
+  # Spark suite run.
+  local jar_dir="$1"
+  local -a pids=()
+  local rc=0
+
+  if [ "${SKIP_FLINK}" != "1" ]; then
+    download_jar "org/apache/iceberg" "iceberg-flink-runtime-${ICEBERG_FLINK_VERSION}" \
+      "${ICEBERG_VERSION}" \
+      "${jar_dir}/iceberg-flink-runtime-${ICEBERG_FLINK_VERSION}-${ICEBERG_VERSION}.jar" &
+    pids+=("$!")
+    download_jar "org/apache/hadoop" "hadoop-client-api" \
+      "${HADOOP_VERSION}" "${jar_dir}/hadoop-client-api-${HADOOP_VERSION}.jar" &
+    pids+=("$!")
+    download_jar "org/apache/hadoop" "hadoop-client-runtime" \
+      "${HADOOP_VERSION}" "${jar_dir}/hadoop-client-runtime-${HADOOP_VERSION}.jar" &
+    pids+=("$!")
+  fi
+
+  if [ "${SKIP_SPARK}" != "1" ]; then
+    download_jar "org/apache/iceberg" "iceberg-spark-runtime-${ICEBERG_SPARK_SCALA}" \
+      "${ICEBERG_VERSION}" \
+      "${jar_dir}/iceberg-spark-runtime-${ICEBERG_SPARK_SCALA}-${ICEBERG_VERSION}.jar" &
+    pids+=("$!")
+  fi
+
+  if [ "${#pids[@]}" -gt 0 ]; then
+    # the AWS SDK is in the bundle, the Flink and the Spark runtime need it
+    download_jar "org/apache/iceberg" "iceberg-aws-bundle" \
+      "${ICEBERG_VERSION}" "${jar_dir}/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" &
+    pids+=("$!")
+  fi
+
+  for pid in "${pids[@]}"; do
+    wait "${pid}" || rc=1
+  done
+  return "${rc}"
 }
 
 # --------------------------------------------------------------------------------------
@@ -474,6 +522,18 @@ echo "==> creating the iceberg_net network"
 docker network inspect iceberg_net > /dev/null 2>&1 ||
   docker network create --subnet 172.222.0.0/16 --gateway 172.222.0.1 iceberg_net
 
+# the jars are cached, a run does not download them again
+jar_dir="${JAR_CACHE:-${ROOT_DIR}/e2e/.cache}"
+mkdir -p "${jar_dir}"
+
+# The jars of the clients are needed by the Flink and the Spark suite only, they
+# are fetched in the background while the images are pulled and the stack
+# starts. The download of a jar that is missing is retried by the suite that
+# needs it. A background job must not run the cleanup of the stack when it ends.
+echo "==> fetching the jars of the clients"
+( trap - EXIT; fetch_jars "${jar_dir}" ) &
+jar_pid=$!
+
 echo "==> pulling the images"
 for attempt in 1 2 3; do
   if "${COMPOSE[@]}" pull --quiet; then
@@ -489,17 +549,31 @@ done
 
 # The clients run in containers, their images are not part of the compose stack.
 # They are pulled here, with a retry, so that a hiccup of the registry does not
-# fail a suite in the middle of the run.
+# fail a suite in the middle of the run. The images are big, they are pulled in
+# parallel.
 echo "==> pulling the images of the clients"
+pull_pids=()
 if [ "${SKIP_FLINK}" != "1" ]; then
-  pull_image "${FLINK_IMAGE}" || exit 1
+  ( trap - EXIT; pull_image "${FLINK_IMAGE}" ) &
+  pull_pids+=("$!")
 fi
 if [ "${SKIP_TRINO}" != "1" ] && [ "${SKIP_FLINK}" != "1" ]; then
-  pull_image "${TRINO_IMAGE}" || exit 1
+  ( trap - EXIT; pull_image "${TRINO_IMAGE}" ) &
+  pull_pids+=("$!")
 fi
 # the Spark image is only used when there is no local spark-submit
 if [ "${SKIP_SPARK}" != "1" ] && ! command -v spark-submit > /dev/null 2>&1; then
-  pull_image "${SPARK_IMAGE}" || exit 1
+  ( trap - EXIT; pull_image "${SPARK_IMAGE}" ) &
+  pull_pids+=("$!")
+fi
+
+pull_failed=0
+for pid in "${pull_pids[@]}"; do
+  wait "${pid}" || pull_failed=1
+done
+if [ "${pull_failed}" != "0" ]; then
+  echo "the images of the clients could not be pulled" >&2
+  exit 1
 fi
 
 echo "==> starting the stack"
@@ -523,9 +597,10 @@ if [ "${ready}" != "1" ]; then
   exit 1
 fi
 
-# the jars are cached, a run does not download them again
-jar_dir="${JAR_CACHE:-${ROOT_DIR}/e2e/.cache}"
-mkdir -p "${jar_dir}"
+# the jars have been fetched while the stack started, they are waited for here
+if ! wait "${jar_pid}"; then
+  echo "    a jar could not be fetched, the suites download it again"
+fi
 
 # Remove what an interrupted run left behind, so that every run starts with the
 # same state and the results of the suites are comparable.
