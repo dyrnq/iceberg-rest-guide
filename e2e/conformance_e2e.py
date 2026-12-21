@@ -13,8 +13,8 @@ Iceberg REST specification included:
   * the error codes of the answers (400, 404, 409) and the shape of the error.
 
 The deviations of the server from the specification are marked with `dev`, they
-are listed in the README. They do not fail the suite: they are the behavior of
-the server, the tests keep them visible.
+are listed in docs/rest-api.md. They do not fail the suite: they are the behavior
+of the server, the tests keep them visible.
 
 Usage:  python3 e2e/conformance_e2e.py
 Env:    REST_URI (default http://localhost:29001/iceberg)
@@ -55,13 +55,13 @@ def deviation(present, message, detail=""):
 
     The deviation is the behavior of the server, it does not fail the suite.
     When the server starts to behave like the specification, the note says so
-    and the README has to be updated.
+    and docs/rest-api.md has to be updated.
     """
     if present:
         print(f"  dev  - {message}" + (f" ({detail})" if detail else ""))
         DEVIATIONS.append(message)
     else:
-        print(f"  note - {message} is gone, the README has to be updated")
+        print(f"  note - {message} is gone, docs/rest-api.md has to be updated")
 
 
 def request(method, path, body=None):
@@ -600,7 +600,7 @@ def main():
     if DEVIATIONS:
         print(f"PASSED: all conformance checks succeeded, "
               f"{len(deviation_kinds())} known deviation(s) of the Iceberg REST "
-              f"specification, see the README")
+              f"specification, see docs/rest-api.md")
         for kind in deviation_kinds():
             print(f"  - {kind}")
         return 0
