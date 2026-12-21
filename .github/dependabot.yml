@@ -1,0 +1,11 @@
+# The versions of the actions of the workflows move fast, Dependabot opens a
+# pull request for every one of them. The workflow pins the actions to a major
+# tag, Dependabot bumps the tag and the pull request of it runs the test.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
