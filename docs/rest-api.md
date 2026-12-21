@@ -120,5 +120,24 @@ two view actions (`add-view-version`, `set-current-view-version`) are refused fo
 `assign-uuid` does not replace the uuid of a table that exists (the server answers 500
 `IllegalStateException`).
 
+The `upgrade-format-version` action is the one action that is not checked: it takes the version it
+is given, so a client can write a table of the version 4, although the create path stops at 3 (see
+[the format version of the
+tables](format-version.md#a-client-can-go-past-the-limit-of-the-server)).
+
 `e2e/concurrency_e2e.py` checks the requirements one by one, the writer that lost the race and the
 two catalogs of the stack, that are written at the same time and do not interfere with each other.
+
+## the location of a namespace
+
+A namespace that is created without a location gets the root of the warehouse of its catalog:
+`s3://warehouse/probe_ov`. The name of the catalog is not part of it, so the same namespace name
+means the same path in the two catalogs of the stack. What keeps the two apart is the object
+store: the catalog `foo` writes into the bucket of `foo-silo`, the catalog `bar` into the bucket of
+`bar-silo`.
+
+A client that is configured for the endpoint of the wrong catalog reads the data files of the
+other catalog, the metadata of the table comes from the server of its own catalog and the path of
+the data files is the same in both stores. That is the reason why every client of the test
+configures the endpoint of the object store of its own catalog (see [the
+clients](clients.md#client-configuration)).

@@ -106,6 +106,8 @@ tables.
 | a read as of a snapshot | not tested | yes | not tested | yes |
 | a view | not tested | not tested | not tested | not implemented |
 | a join across the two catalogs | yes | yes | yes | yes |
+| the version of the tables it reads | v3, v4 | v3, v4 | v3, v4 | v3 |
+| the file format it reads | parquet, avro | parquet, avro | parquet, avro | parquet |
 | what it brings | an Iceberg runtime and a cluster | an Iceberg runtime and a JVM | its own plugin and a cluster | one binary and an extension |
 
 What the comparison shows:
@@ -138,4 +140,6 @@ What the comparison shows:
   clients only have to know the properties of their engine.
 
 The one thing the four clients do not agree on is the version of the tables they create, [the
-format version of the tables](format-version.md) has the details.
+format version of the tables](format-version.md) has the details. The same holds for the format of
+the files of a table and for its codec, [the file format and the
+codec](file-format.md) has the details of that.

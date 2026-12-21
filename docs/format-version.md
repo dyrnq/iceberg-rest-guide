@@ -67,7 +67,9 @@ answers of `POST /v1/{prefix}/namespaces/{ns}/tables`:
 | `"format-version": "x"` | 400 `Invalid format-version 'x': must be an integer` |
 
 The limit of 3 is the one of Gravitino (`MAX_FORMAT_VERSION = 3`), it is lower than the limit of
-the Iceberg runtime of the server (Iceberg 1.11.0 knows the versions up to 4).
+the Iceberg runtime of the server (Iceberg 1.11.0 knows the versions up to 4). It is also the limit
+of this path only, [a client can go past the limit of the
+server](#a-client-can-go-past-the-limit-of-the-server).
 
 The version is not stored as a property of the table, it is a field of its metadata:
 
@@ -95,6 +97,52 @@ new metadata:
 The version only goes up, and only when a client asks for it with the `upgrade-format-version`
 update action, the server knows it (see [the commit
 endpoint](rest-api.md#the-commit-endpoint)).
+
+## a client can go past the limit of the server
+
+The limit of 3 of the server is only on the **create** path. The commit endpoint does not check the
+version at all, the `upgrade-format-version` update action takes what it is given:
+
+```json
+{"identifier":{"namespace":["probe_ov"],"name":"v2data"},
+ "requirements":[{"type":"assert-table-uuid","uuid":"bca97114-2afb-4030-8126-be6f19c8c082"}],
+ "updates":[{"action":"upgrade-format-version","format-version":4}]}
+```
+
+The answer is 200, and the metadata file of the table in the object store says `"format-version":4`
+afterwards. A client can therefore end up with a v4 table, although it cannot create one: the
+check of `IcebergCatalogWrapper` is not on the path that writes the metadata.
+
+The runtime of the server knows the versions up to 4 (Iceberg 1.11.0), so the v4 table it writes
+is a table it can read itself. The Iceberg runtime of the clients knows them too, the limit of
+Gravitino is lower than the limit of Iceberg.
+
+## the four clients and the versions they read
+
+A v3 table and a v4 table, both with data in them, read by the four clients of the test:
+
+| client | its Iceberg runtime | a v3 table | a v4 table |
+| --- | --- | --- | --- |
+| Flink 2.3 | Iceberg 1.12.0 | reads it | reads it |
+| Spark 4.1 | Iceberg 1.12.0 | reads it | reads it |
+| Trino 484 | Iceberg 1.12.0 | reads it | reads it |
+| DuckDB 2.0.1 | its own extension | reads it | **refuses it** |
+
+The extension of DuckDB stops at v3: `Iceberg format-version 4 is not supported, the highest
+supported version is 3`.
+
+Writing a v3 table works with Spark, the property of the create table request names the version:
+
+```sql
+CREATE TABLE foo_rest_catalog.probe_ov.v3data (id BIGINT, data STRING) USING iceberg
+  TBLPROPERTIES ('format-version'='3');
+```
+
+A v4 table cannot be created that way, the server refuses it with the same message as on the REST
+path: `Unsupported format-version 4: must be between 1 and 3`.
+
+So a client can put the stack into a state that the lightest of the four clients cannot read: the
+v4 table is a valid Iceberg table for three of them, but the extension of DuckDB stops at v3.
 
 ## how the findings were made
 
