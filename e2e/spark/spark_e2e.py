@@ -33,6 +33,15 @@ BAR_TABLE = "bar_rest_catalog.bar.bar_table"
 # the table of the Iceberg features: it is partitioned, its schema is changed and
 # it is read as of one of its snapshots
 FEATURE_TABLE = "foo_rest_catalog.foo.spark_feature_table"
+# the tables of the properties: the version, the file format and the compression
+# codec of a table are properties of it, the client names them and the server
+# stores them. They have a namespace of their own, the namespace 'foo' is
+# dropped at the end of the test.
+PROPS_NAMESPACE = "spark_props"
+PROPS_DB = f"foo_rest_catalog.{PROPS_NAMESPACE}"
+V3_TABLE = f"{PROPS_DB}.spark_v3_table"
+AVRO_TABLE = f"{PROPS_DB}.spark_avro_table"
+GZIP_TABLE = f"{PROPS_DB}.spark_gzip_table"
 
 FAILURES = []
 
@@ -203,6 +212,54 @@ def feature_table_test(spark):
           f"got {rows}")
 
 
+def properties_table_test(spark):
+    """The version, the file format and the codec of a table are its properties.
+
+    The client names them and the server stores them, it writes no data file
+    itself. This suite writes a table of the version 3, a table in avro and a
+    table with the gzip codec, and reads them back. The server side of it is
+    checked by e2e/properties_e2e.py, the lightest client reads the files back
+    in e2e/duckdb.
+    """
+    print("the version, the format and the codec of the tables", flush=True)
+    for table in (V3_TABLE, AVRO_TABLE, GZIP_TABLE):
+        spark.sql(f"DROP TABLE IF EXISTS {table}")
+    spark.sql(f"DROP NAMESPACE IF EXISTS {PROPS_DB}")
+    spark.sql(f"CREATE NAMESPACE {PROPS_DB}")
+
+    # the version of the table: the client asks for the version 3. The create
+    # path of the server stops at the version 3, it accepts this one.
+    spark.sql(f"CREATE TABLE {V3_TABLE} (id BIGINT, data STRING) USING iceberg "
+              "TBLPROPERTIES ('format-version'='3')")
+    spark.sql(f"INSERT INTO {V3_TABLE} VALUES (1, 'v3_1')")
+    rows = spark.sql(f"SELECT id, data FROM {V3_TABLE}").collect()
+    check(len(rows) == 1 and rows[0]["data"] == "v3_1",
+          "[foo] the rows of the table of the version 3 are read back",
+          f"got {rows}")
+
+    # the format of the files: the client asks for avro
+    spark.sql(f"CREATE TABLE {AVRO_TABLE} (id BIGINT, data STRING) USING iceberg "
+              "TBLPROPERTIES ('write.format.default'='avro')")
+    spark.sql(f"INSERT INTO {AVRO_TABLE} VALUES (1, 'avro_1')")
+    rows = spark.sql(f"SELECT id, data FROM {AVRO_TABLE}").collect()
+    check(len(rows) == 1 and rows[0]["data"] == "avro_1",
+          "[foo] the rows of the table in avro are read back",
+          f"got {rows}")
+    formats = spark.sql(f"SELECT DISTINCT file_format FROM {AVRO_TABLE}.files").collect()
+    check([row["file_format"] for row in formats] == ["AVRO"],
+          "[foo] the data file of the table is in avro",
+          f"got {formats}")
+
+    # the codec of the files: the client asks for gzip
+    spark.sql(f"CREATE TABLE {GZIP_TABLE} (id BIGINT, data STRING) USING iceberg "
+              "TBLPROPERTIES ('write.parquet.compression-codec'='gzip')")
+    spark.sql(f"INSERT INTO {GZIP_TABLE} VALUES (1, 'gzip_1')")
+    rows = spark.sql(f"SELECT id, data FROM {GZIP_TABLE}").collect()
+    check(len(rows) == 1 and rows[0]["data"] == "gzip_1",
+          "[foo] the rows of the table with the gzip codec are read back",
+          f"got {rows}")
+
+
 def cleanup(spark):
     print("cleanup", flush=True)
     for catalog, database in (("foo_rest_catalog", FOO_DB), ("bar_rest_catalog", BAR_DB)):
@@ -227,6 +284,7 @@ def main():
         join_across_catalogs(spark)
         run_isolation_test(spark)
         feature_table_test(spark)
+        properties_table_test(spark)
     finally:
         cleanup(spark)
         spark.stop()
