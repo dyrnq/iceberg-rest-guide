@@ -26,7 +26,7 @@ table below is what Gravitino 2.0.0 answers, the deviations from the specificati
 | `HEAD /v1/{prefix}/namespaces/{ns}` | 204 | the same |
 | `POST /v1/{prefix}/namespaces/{ns}/properties` | 200, **the properties are not stored** | the properties are stored |
 | `GET /v1/{prefix}/namespaces/{ns}/properties` | **405** | the properties of the namespace |
-| `POST /v1/{prefix}/namespaces/{ns}/tables` | 200 | the same |
+| `POST /v1/{prefix}/namespaces/{ns}/tables` | 200, the `format-version` property is checked, it has to be between 1 and 3 | the same |
 | `GET /v1/{prefix}/namespaces/{ns}/tables` | 200, **`maxResults` is ignored**, `next-page-token` is `null` | the server pages the answer |
 | `GET /v1/{prefix}/namespaces/{ns}/tables/{t}` | 200, the metadata of the table | the same |
 | `HEAD /v1/{prefix}/namespaces/{ns}/tables/{t}` | 204 | the same |
