@@ -13,29 +13,37 @@ INSTALL httpfs;
 LOAD iceberg;
 LOAD httpfs;
 
--- The object store of the foo catalog. The settings are global and they are
--- deprecated in DuckDB 2.0, the Iceberg extension reads them anyway: a secret
--- with an endpoint is not used by it, the request would go to AWS.
+-- The object stores of the two catalogs. The settings of the S3 of DuckDB are
+-- deprecated in 2.0, a secret is the way to go: the keys of a secret are not
+-- the settings of the client and a secret can be scoped to a path.
 --
 -- The endpoint is the host and the port without a scheme, DuckDB builds the
--- URL of the request out of it.
-SET s3_access_key_id = '${S3_ACCESS_KEY_ID}';
-SET s3_secret_access_key = '${S3_SECRET_ACCESS_KEY}';
-SET s3_region = 'us-east-1';
-SET s3_url_style = 'path';
-SET s3_use_ssl = false;
-SET s3_endpoint = '${FOO_S3_HOST}';
+-- URL of the request out of it. The URL style is 'path': with the default
+-- ('vhost') the bucket goes into the host of the request and the object store
+-- does not find it.
+--
+-- The two catalogs have an object store of their own and they share the
+-- prefix 's3://warehouse/', the namespaces of a catalog are the directories
+-- below it. The scope of the secret of the bar catalog is the more specific
+-- one, it wins over the scope of the foo catalog for the paths of bar.
+CREATE TEMPORARY SECRET foo_s3 (TYPE s3,
+                                KEY_ID '${S3_ACCESS_KEY_ID}',
+                                SECRET '${S3_SECRET_ACCESS_KEY}',
+                                ENDPOINT '${FOO_S3_HOST}',
+                                USE_SSL false,
+                                URL_STYLE 'path',
+                                REGION 'us-east-1',
+                                SCOPE 's3://warehouse/');
 
--- The bar catalog has its own object store. The settings above are global, so
--- the second store is reached with a secret that is scoped to the path of its
--- namespace: the most specific scope wins over the global settings.
-CREATE SECRET (TYPE s3,
-               KEY_ID '${S3_ACCESS_KEY_ID}',
-               SECRET '${S3_SECRET_ACCESS_KEY}',
-               ENDPOINT '${BAR_S3_HOST}',
-               USE_SSL false,
-               REGION 'us-east-1',
-               SCOPE 's3://warehouse/ddb_bar/');
+-- The bar catalog has its own object store.
+CREATE TEMPORARY SECRET bar_s3 (TYPE s3,
+                                KEY_ID '${S3_ACCESS_KEY_ID}',
+                                SECRET '${S3_SECRET_ACCESS_KEY}',
+                                ENDPOINT '${BAR_S3_HOST}',
+                                USE_SSL false,
+                                URL_STYLE 'path',
+                                REGION 'us-east-1',
+                                SCOPE 's3://warehouse/ddb_bar/');
 
 -- The catalog of the server is selected by the name of the attach: it is the
 -- warehouse of the client, the server answers with the prefix of the catalog.

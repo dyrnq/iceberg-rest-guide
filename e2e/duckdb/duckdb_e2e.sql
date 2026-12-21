@@ -6,7 +6,7 @@
 -- of the test: a single binary, no cluster.
 --
 -- The catalog of a table is selected by the name of the attach, the object
--- store of a catalog by the settings of the client, both are in the prelude.
+-- store of a catalog by the secret of the client, both are in the prelude.
 --
 -- The markers in the results are asserted by e2e/run.sh.
 
