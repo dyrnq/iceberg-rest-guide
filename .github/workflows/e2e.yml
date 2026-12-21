@@ -40,7 +40,8 @@ jobs:
         uses: actions/cache@v6
         with:
           # The Spark, Flink and Iceberg runtimes, ~200 MB. They are downloaded
-          # from Maven Central, which rate limits the runners of the CI.
+          # from Maven Central, which rate limits the runners of the CI. The
+          # extensions of the DuckDB client are cached here as well.
           path: e2e/.cache
           key: e2e-jars-${{ runner.os }}-${{ hashFiles('versions.env') }}
 

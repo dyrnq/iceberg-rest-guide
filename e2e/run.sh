@@ -15,10 +15,12 @@
 #      evolution, snapshots, time travel and views
 #   8. runs the Trino test (e2e/trino/trino_e2e.sql), a federated engine that
 #      queries both catalogs of the stack with one query
-#   9. runs the Spark test (e2e/spark/spark_e2e.py), a port of
+#   9. runs the DuckDB test (e2e/duckdb/duckdb_e2e.sql), the lightest of the
+#      clients: a single binary, no cluster
+#  10. runs the Spark test (e2e/spark/spark_e2e.py), a port of
 #      spark-scala-example/src/main/scala/sample/IcebergRestMultiSupportSimple.scala
-#  10. verifies that every catalog wrote its data into its own object store
-#  11. tears the stack down again
+#  11. verifies that every catalog wrote its data into its own object store
+#  12. tears the stack down again
 #
 # Every suite runs even when a previous one failed, the exit code tells whether
 # all of them succeeded.
@@ -34,11 +36,17 @@
 #   SKIP_FLINK=1         skip the Flink test
 #   SKIP_ICEBERG=1       skip the Iceberg feature test
 #   SKIP_TRINO=1         skip the Trino test
+#   SKIP_DUCKDB=1        skip the DuckDB test
 #
 # The versions of the images and of the jars are in versions.env, the
 # environment wins over the file.
 
 set -uo pipefail
+
+# The checks of the results read the output with a herestring and not with a
+# pipe into grep: grep -q exits at the first match, the writer of the pipe dies
+# with SIGPIPE and the pipeline fails under pipefail when the output is bigger
+# than the buffer of the pipe.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
@@ -72,11 +80,17 @@ SKIP_SPARK="${SKIP_SPARK:-0}"
 SKIP_FLINK="${SKIP_FLINK:-0}"
 SKIP_ICEBERG="${SKIP_ICEBERG:-0}"
 SKIP_TRINO="${SKIP_TRINO:-0}"
+SKIP_DUCKDB="${SKIP_DUCKDB:-0}"
 
 # the addresses the clients use inside the compose network
 CONTAINER_REST_URI="${CONTAINER_REST_URI:-http://gravitino-iceberg-rest:9001/iceberg}"
 CONTAINER_FOO_S3_ENDPOINT="${CONTAINER_FOO_S3_ENDPOINT:-http://foo-silo:9000}"
 CONTAINER_BAR_S3_ENDPOINT="${CONTAINER_BAR_S3_ENDPOINT:-http://bar-silo:9000}"
+
+# The DuckDB client reads the endpoint of the object store without a scheme, it
+# builds the URL of the request out of it.
+CONTAINER_FOO_S3_HOST="${CONTAINER_FOO_S3_HOST:-foo-silo:9000}"
+CONTAINER_BAR_S3_HOST="${CONTAINER_BAR_S3_HOST:-bar-silo:9000}"
 
 # Maven Central rate limits the runners of the CI with a 429, so there is a
 # second mirror and every download is retried.
@@ -256,6 +270,123 @@ fetch_jars() {
 # test suites
 # --------------------------------------------------------------------------------------
 
+fetch_duckdb_extensions() {
+  # fetch_duckdb_extensions <dir>
+  # The image of the DuckDB client holds the binary of the CLI only, the
+  # Iceberg extension of DuckDB (and the Avro extension it needs) is
+  # downloaded. The extensions are fetched while the stack starts, so that the
+  # suite does not wait for them.
+  local dir="$1"
+  mkdir -p "${dir}" || return 1
+
+  # The client runs as the user of the run, so that the cache of the run stays
+  # readable and writable without root.
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "${dir}:/tmp/.duckdb" --entrypoint /duckdb "${DUCKDB_IMAGE}" \
+    -c "INSTALL avro; INSTALL iceberg; INSTALL httpfs;" > /dev/null 2>&1
+}
+
+duckdb_run() {
+  # duckdb_run <jar dir> <sql file> [extra sed expression]
+  # Runs a SQL script in the DuckDB client and prints its output.
+  #
+  # The client is the official image: it holds the binary of the CLI and no
+  # shell, so the entrypoint of the binary is set and the script is the init
+  # file of the CLI. The prelude with the extensions and with the two catalogs
+  # is prepended to the script.
+  local jar_dir="$1" sql_file="$2" extra="${3:-}"
+
+  local ext_dir="${jar_dir}/duckdb-extensions"
+  local render_dir="${jar_dir}/duckdb"
+  mkdir -p "${render_dir}" || return 1
+
+  local sed_args=(
+    -e "s|\${REST_URI}|${CONTAINER_REST_URI}|g"
+    -e "s|\${FOO_S3_HOST}|${CONTAINER_FOO_S3_HOST}|g"
+    -e "s|\${BAR_S3_HOST}|${CONTAINER_BAR_S3_HOST}|g"
+    -e "s|\${S3_ACCESS_KEY_ID}|${S3_ACCESS_KEY_ID}|g"
+    -e "s|\${S3_SECRET_ACCESS_KEY}|${S3_SECRET_ACCESS_KEY}|g"
+  )
+  if [ -n "${extra}" ]; then
+    sed_args+=(-e "${extra}")
+  fi
+
+  local rendered="${render_dir}/$(basename "${sql_file}")"
+  {
+    cat "${ROOT_DIR}/e2e/duckdb/duckdb_prelude.sql"
+    cat "${sql_file}"
+  } | sed "${sed_args[@]}" > "${rendered}" || return 1
+
+  local output rc
+  output="$(docker run --rm --network iceberg_net \
+    --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp \
+    -v "${ext_dir}:/tmp/.duckdb" \
+    -v "${rendered}:/tmp/e2e.sql:ro" \
+    --entrypoint /duckdb "${DUCKDB_IMAGE}" \
+    -init /tmp/e2e.sql -c "SELECT 'E2E_DUCKDB_DONE';" 2>&1)"
+  rc=$?
+  echo "${output}"
+
+  # the output of the client is the detail behind a failed statement
+  mkdir -p "${LOG_DIR}"
+  echo "${output}" >> "${LOG_DIR}/duckdb-client.log" 2>&1 || true
+  return "${rc}"
+}
+
+duckdb_test() {
+  # duckdb_test <jar dir>
+  # The suite has two runs: the first one writes the data into the two
+  # catalogs and reports the id of the snapshot of a table, the second one
+  # reads the table at that snapshot (the time travel).
+  local jar_dir="$1"
+  local sql_dir="${ROOT_DIR}/e2e/duckdb"
+
+  local output rc
+  output="$(duckdb_run "${jar_dir}" "${sql_dir}/duckdb_e2e.sql")"
+  rc=$?
+  echo "${output}"
+  if [ "${rc}" != "0" ]; then
+    echo "the DuckDB client failed" >&2
+    return 1
+  fi
+
+  local expected
+  for expected in "E2E_DUCKDB_CATALOGS=2" "E2E_DUCKDB_JOIN_ROWS=1" "foo-1" "bar-1" \
+                  "E2E_DUCKDB_PARTITION_ROWS=2" "book_2" \
+                  "E2E_DUCKDB_SNAPSHOTS=2" "E2E_DUCKDB_LEAKED_TABLES=0"; do
+    if ! grep -q "${expected}" <<< "${output}"; then
+      echo "the DuckDB result does not contain '${expected}'" >&2
+      return 1
+    fi
+  done
+
+  # the id of the snapshot the table had before the update
+  local snapshot_id
+  snapshot_id="$(sed -n 's/^E2E_DUCKDB_SNAPSHOT=//p' <<< "${output}")"
+  if [ -z "${snapshot_id}" ]; then
+    echo "the DuckDB run did not report the snapshot of the table" >&2
+    return 1
+  fi
+
+  # the second run reads the table at that snapshot
+  output="$(duckdb_run "${jar_dir}" "${sql_dir}/duckdb_timetravel.sql" \
+            "s|\${SNAPSHOT_ID}|${snapshot_id}|g")"
+  rc=$?
+  echo "${output}"
+  if [ "${rc}" != "0" ]; then
+    echo "the DuckDB client failed" >&2
+    return 1
+  fi
+
+  for expected in "E2E_DUCKDB_TIMETRAVEL_ROWS=3" "book_1" "E2E_DUCKDB_CURRENT_ROWS=1"; do
+    if ! grep -q "${expected}" <<< "${output}"; then
+      echo "the DuckDB result does not contain '${expected}'" >&2
+      return 1
+    fi
+  done
+}
+
 spark_test() {
   local jar_dir="$1"
   local jar="${jar_dir}/iceberg-spark-runtime-${ICEBERG_SPARK_SCALA}-${ICEBERG_VERSION}.jar"
@@ -377,7 +508,7 @@ table.dml-sync: true" \
 
   local expected
   for expected in "$@"; do
-    if ! echo "${output}" | grep -q "${expected}"; then
+    if ! grep -q "${expected}" <<< "${output}"; then
       echo "the Flink result does not contain '${expected}'" >&2
       return 1
     fi
@@ -440,7 +571,7 @@ trino_test() {
   for _ in $(seq 1 60); do
     catalogs="$(docker exec e2e-trino /usr/bin/trino \
       --server http://localhost:8080 --execute "SHOW CATALOGS" 2>/dev/null)"
-    if echo "${catalogs}" | grep -q '"foo"' && echo "${catalogs}" | grep -q '"bar"'; then
+    if grep -q '"foo"' <<< "${catalogs}" && grep -q '"bar"' <<< "${catalogs}"; then
       ready=1
       break
     fi
@@ -476,7 +607,7 @@ trino_test() {
 
   local expected
   for expected in "$@"; do
-    if ! echo "${output}" | grep -q "${expected}"; then
+    if ! grep -q "${expected}" <<< "${output}"; then
       echo "the Trino result does not contain '${expected}'" >&2
       return 1
     fi
@@ -497,21 +628,42 @@ object_store_test() {
 
   # The REST test writes e2e_table_foo into the foo catalog and e2e_table_bar into
   # the bar one, the data of a catalog must not show up in the other object store.
-  if ! echo "${foo_objects}" | grep -q "e2e_table_foo"; then
+  if ! grep -q "e2e_table_foo" <<< "${foo_objects}"; then
     echo "the data of the foo catalog is missing in foo-silo" >&2
     return 1
   fi
-  if ! echo "${bar_objects}" | grep -q "e2e_table_bar"; then
+  if ! grep -q "e2e_table_bar" <<< "${bar_objects}"; then
     echo "the data of the bar catalog is missing in bar-silo" >&2
     return 1
   fi
-  if echo "${foo_objects}" | grep -q "e2e_table_bar"; then
+  if grep -q "e2e_table_bar" <<< "${foo_objects}"; then
     echo "the data of the bar catalog leaked into foo-silo" >&2
     return 1
   fi
-  if echo "${bar_objects}" | grep -q "e2e_table_foo"; then
+  if grep -q "e2e_table_foo" <<< "${bar_objects}"; then
     echo "the data of the foo catalog leaked into bar-silo" >&2
     return 1
+  fi
+
+  # The DuckDB suite writes into the namespace ddb_foo of the foo catalog and
+  # into ddb_bar of the bar one, the namespaces must not cross the silos.
+  if [ "${SKIP_DUCKDB}" != "1" ]; then
+    if ! grep -q "ddb_foo" <<< "${foo_objects}"; then
+      echo "the data of the DuckDB suite is missing in foo-silo" >&2
+      return 1
+    fi
+    if ! grep -q "ddb_bar" <<< "${bar_objects}"; then
+      echo "the data of the DuckDB suite is missing in bar-silo" >&2
+      return 1
+    fi
+    if grep -q "ddb_bar" <<< "${foo_objects}"; then
+      echo "the data of the bar catalog leaked into foo-silo" >&2
+      return 1
+    fi
+    if grep -q "ddb_foo" <<< "${bar_objects}"; then
+      echo "the data of the foo catalog leaked into bar-silo" >&2
+      return 1
+    fi
   fi
   echo "  ok   - every catalog wrote into its own object store"
 }
@@ -563,6 +715,10 @@ if [ "${SKIP_TRINO}" != "1" ] && [ "${SKIP_FLINK}" != "1" ]; then
   ( trap - EXIT; pull_image "${TRINO_IMAGE}" ) &
   pull_pids+=("$!")
 fi
+if [ "${SKIP_DUCKDB}" != "1" ]; then
+  ( trap - EXIT; pull_image "${DUCKDB_IMAGE}" ) &
+  pull_pids+=("$!")
+fi
 # the Spark image is only used when there is no local spark-submit
 if [ "${SKIP_SPARK}" != "1" ] && ! command -v spark-submit > /dev/null 2>&1; then
   ( trap - EXIT; pull_image "${SPARK_IMAGE}" ) &
@@ -576,6 +732,16 @@ done
 if [ "${pull_failed}" != "0" ]; then
   echo "the images of the clients could not be pulled" >&2
   exit 1
+fi
+
+# The image of the DuckDB client holds the binary of the CLI only, its
+# extensions are downloaded into the cache of the run. They are fetched while
+# the stack starts, so that the suite does not wait for them.
+ext_pid=""
+if [ "${SKIP_DUCKDB}" != "1" ]; then
+  echo "==> fetching the extensions of the DuckDB client"
+  ( trap - EXIT; fetch_duckdb_extensions "${jar_dir}/duckdb-extensions" ) &
+  ext_pid=$!
 fi
 
 echo "==> starting the stack"
@@ -602,6 +768,11 @@ fi
 # the jars have been fetched while the stack started, they are waited for here
 if ! wait "${jar_pid}"; then
   echo "    a jar could not be fetched, the suites download it again"
+fi
+
+# the extensions of the DuckDB client have been fetched as well
+if [ -n "${ext_pid}" ] && ! wait "${ext_pid}"; then
+  echo "    the extensions of the DuckDB client could not be fetched, the suite fetches them again"
 fi
 
 # Remove what an interrupted run left behind, so that every run starts with the
@@ -651,6 +822,15 @@ else
     "E2E_TRINO_LEAKED_TABLES=0" \
     "E2E_TRINO_PARTITION_ROWS=2" "book_2" \
     "E2E_TRINO_WRITE_ROWS=3" "music_3"
+fi
+
+# The DuckDB test writes its own data into the two catalogs and joins them, it
+# does not need the tables of the other suites. It is the lightest of the
+# clients: a single binary, no cluster.
+if [ "${SKIP_DUCKDB}" = "1" ]; then
+  echo "==> skipping the DuckDB end-to-end test (SKIP_DUCKDB=1)"
+else
+  run_step "DuckDB multi catalog end-to-end test" duckdb_test "${jar_dir}"
 fi
 
 if [ "${SKIP_SPARK}" = "1" ]; then

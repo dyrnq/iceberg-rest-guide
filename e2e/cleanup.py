@@ -27,6 +27,7 @@ TABLES = {
             ("e2e_conf", "e2e_conf_reg_foo"), ("e2e_conf", "e2e_conf_renamed_foo"),
             ("e2e_conf", "e2e_conf_foo"),
             ("e2e_conc", "e2e_conc_foo"),
+            ("ddb_foo", "ddb_table"), ("ddb_foo", "ddb_part"),
             ("foo", "foo_table"), ("foo", "bar_table"),
             ("foo", "spark_feature_table"), ("foo_feature", "flink_feature_table"),
             ("trino_ns", "trino_table")],
@@ -34,6 +35,7 @@ TABLES = {
             ("e2e_conf", "e2e_conf_reg_bar"), ("e2e_conf", "e2e_conf_renamed_bar"),
             ("e2e_conf", "e2e_conf_bar"),
             ("e2e_conc", "e2e_conc_bar"),
+            ("ddb_bar", "ddb_table"),
             ("bar", "bar_table"), ("bar", "foo_table")],
 }
 
@@ -47,8 +49,9 @@ VIEWS = {
 
 # the namespaces the suites create
 NAMESPACES = {
-    "foo": ["e2e_db", "e2e_conf", "e2e_conc", "foo", "bar", "foo_feature", "trino_ns"],
-    "bar": ["e2e_db", "e2e_conf", "e2e_conc", "foo", "bar"],
+    "foo": ["e2e_db", "e2e_conf", "e2e_conc", "ddb_foo", "foo", "bar", "foo_feature",
+            "trino_ns"],
+    "bar": ["e2e_db", "e2e_conf", "e2e_conc", "ddb_bar", "foo", "bar"],
 }
 
 

@@ -46,6 +46,7 @@ GRAVITINO_IMAGE=apache/gravitino-iceberg-rest:2.0.1 ./launch.sh
 | `FLINK_IMAGE` | the Flink cluster of the end-to-end test |
 | `SPARK_IMAGE` | the Spark client of the end-to-end test |
 | `TRINO_IMAGE` | the Trino cluster of the end-to-end test |
+| `DUCKDB_IMAGE` | the DuckDB client of the end-to-end test |
 | `ICEBERG_VERSION` | the version of the Iceberg runtime of the clients |
 | `ICEBERG_SPARK_SCALA` | the Spark and Scala version the Iceberg runtime is published for |
 | `ICEBERG_FLINK_VERSION` | the Flink version the Iceberg runtime is published for |
@@ -143,6 +144,58 @@ the Flink version is
 [sample/IcebergRestCatalogMultiSupport.scala](https://github.com/dyrnq/flink-coding/blob/main/src/main/scala/sample/IcebergRestCatalogMultiSupport.scala).
 
 Of course, we can also use multiple gravitino-iceberg-rest-server instances for multi-catalog.
+
+## the DuckDB client
+
+DuckDB is the fourth client of the end-to-end test and the lightest one: a single binary, no cluster.
+It reads and writes the tables of the stack with its own Iceberg extension, so it shows what a
+client without an Iceberg runtime of its own can do with the server.
+
+The catalog is selected by the name of the attach, it is the `warehouse` of the client:
+
+```sql
+ATTACH 'foo' AS foo (TYPE ICEBERG, URI 'http://gravitino-iceberg-rest:9001/iceberg',
+                     AUTHORIZATION_TYPE 'none', ACCESS_DELEGATION_MODE 'none');
+```
+
+The object store is reached with the S3 settings of the client. They are global and they are
+deprecated in DuckDB 2.0, the Iceberg extension reads them anyway: **a secret with an endpoint is
+not used by the extension**, the request would go to AWS. The endpoint is the host and the port
+**without a scheme**, DuckDB builds the URL of the request out of it:
+
+```sql
+SET s3_access_key_id = '...';
+SET s3_secret_access_key = '...';
+SET s3_region = 'us-east-1';
+SET s3_url_style = 'path';
+SET s3_use_ssl = false;
+SET s3_endpoint = 'foo-silo:9000';
+```
+
+The settings are global, so the two catalogs of the stack, that have two object stores, need a
+second one. A secret that is scoped to the path of the namespace of the second catalog solves it:
+the most specific scope wins over the global settings for that path.
+
+```sql
+CREATE SECRET (TYPE s3, KEY_ID '...', SECRET '...', ENDPOINT 'bar-silo:9000',
+               USE_SSL false, REGION 'us-east-1', SCOPE 's3://warehouse/ddb_bar/');
+```
+
+The namespaces of the two catalogs have different names for that reason: the scope of the secret
+is a path.
+
+What the extension of DuckDB does not do:
+
+| feature | DuckDB |
+| --- | --- |
+| views | `CREATE VIEW` is not implemented |
+| deletes | the writer is copy on write, an `UPDATE` writes new files, there are no delete files |
+| `CREATE OR REPLACE` | not supported, a table is dropped and created again |
+| the snapshot id of a table | the `AT (VERSION => ...)` clause takes a constant, a subquery is refused, so the id is read from `iceberg_snapshots()` first |
+
+The version matters: the writer of DuckDB 1.5.3 writes a manifest list that DuckDB 2.0.1 refuses to
+read (`Manifest file '...-m0.avro' header does not match its manifest-list descriptor`). The suite
+uses 2.0.1.
 
 ## the REST surface
 
@@ -289,25 +342,29 @@ files survive a restart of the container.
 | `e2e/iceberg_e2e.py` | the Iceberg features over the REST protocol: a **partitioned table** (the partition spec comes back), a **changed schema** (`add-schema` + `set-current-schema`), the **snapshots** of a table, a read **as of one of its snapshots** (time travel) and a **view** |
 | `e2e/flink/flink_e2e.sql` | the Flink multi catalog test, ported from [flink-coding](https://github.com/dyrnq/flink-coding) `sample/IcebergRestCatalogMultiSupport.scala`: two Iceberg REST catalogs on one server, tables in both of them, a **partitioned table** and a **join across the two catalogs** |
 | `e2e/trino/trino_e2e.sql` | the Trino test: a federated engine that queries both catalogs of the stack with **one query**, the **join across the two catalogs** over the tables the Flink test wrote, the **isolation of the catalogs** and a **write** of a **partitioned table** into the `foo` catalog |
+| `e2e/duckdb/duckdb_e2e.sql` | the DuckDB test: the lightest of the clients, a single binary without a cluster. It **writes** a table into each of the two catalogs (two object stores), **joins** them with one query, writes a **partitioned table**, **updates** it (the writer of DuckDB is copy on write) and reads the table **as of the snapshot before the update** (time travel). The findings are in [the DuckDB client](#the-duckdb-client) |
 | `e2e/spark/spark_e2e.py` | the Spark test, ported from [spark-scala-example](https://github.com/dyrnq/spark-scala-example) `sample/IcebergRestMultiSupportSimple.scala`: the same catalog setup (`catalog-impl=org.apache.iceberg.rest.RESTCatalog`, catalog addressed with `prefix`), the same tables (`foo.foo_table` and `bar.bar_table`), the same **join across the two catalogs** and the Iceberg features with a real client: a **partitioned table**, a **column added to it** and a read **as of the snapshot before that change** |
 | `e2e/run.sh` | finally checks that every catalog wrote its data into its own object store |
 
 The Flink test runs in the SQL client of the `apache/flink` image (Flink 2.3). The Spark test runs
 with `spark-submit`, or in the `apache/spark` image (Spark 4.1) when there is no local Spark
 installation. The Trino test runs in the `trinodb/trino` image (Trino 484), a single node cluster
-that serves both catalogs of the stack.
+that serves both catalogs of the stack. The DuckDB test runs in the `duckdb/duckdb` image
+(DuckDB 2.0.1), the image holds the binary of the CLI only, its Iceberg extension is downloaded
+into the cache of the run.
 
 The clients talk to the server over the Iceberg REST protocol, so they do not have to run the same
 Iceberg version as the server (Gravitino 2.0.0 bundles Iceberg 1.11.0). Their runtime has to match
 their engine though: the Spark runtime is published per Spark and Scala version, the Flink runtime
 per Flink version. The versions are in `versions.env` and can be overridden with the environment
-(`FLINK_IMAGE`, `SPARK_IMAGE`, `TRINO_IMAGE`, `ICEBERG_VERSION`, `ICEBERG_SPARK_SCALA`,
-`ICEBERG_FLINK_VERSION` and `HADOOP_VERSION`).
+(`FLINK_IMAGE`, `SPARK_IMAGE`, `TRINO_IMAGE`, `DUCKDB_IMAGE`, `ICEBERG_VERSION`,
+`ICEBERG_SPARK_SCALA`, `ICEBERG_FLINK_VERSION` and `HADOOP_VERSION`).
 
 The images of the clients are pulled before the suites start, they are pulled in parallel and a
 pull that fails is retried, so a hiccup of the registry does not fail a suite in the middle of the
 run. The jars of the clients are fetched while the images are pulled and the stack starts, they
-are needed by the Flink and the Spark suite only.
+are needed by the Flink and the Spark suite only. The extensions of the DuckDB client are fetched
+the same way, they are needed by the DuckDB suite only.
 
 The Spark and the Flink client address the catalog with the `prefix` option, the way the two
 samples do it. The `warehouse` option (the way the Gravitino documentation describes it) is
@@ -318,16 +375,18 @@ Every suite is self contained: it writes its own data into the `foo` and the `ba
 joins it. The multi catalog of the stack is the one of the compose file: `foo` and `bar`.
 
 The suites run in this order: `rest`, `conformance`, `concurrency`, `flink`, `iceberg`, `trino`,
-`spark`. The conformance suite walks the REST surface and the concurrency suite checks the writers
-that work on the same table at the same time, both of them need no data, so they run right after
-the REST checks. The Flink test runs before the Iceberg test, the snapshots and the time travel need
-a table that carries data and only a table that was written to has snapshots. The Trino test joins
-the tables of the Flink test, so it runs after it. The Spark test runs last, it drops the tables of
-the Flink test in its cleanup.
+`duckdb`, `spark`. The conformance suite walks the REST surface and the concurrency suite checks
+the writers that work on the same table at the same time, both of them need no data, so they run
+right after the REST checks. The Flink test runs before the Iceberg test, the snapshots and the
+time travel need a table that carries data and only a table that was written to has snapshots. The
+Trino test joins the tables of the Flink test, so it runs after it. The DuckDB test writes its own
+data, it does not need the tables of the other suites. The Spark test runs last, it drops the
+tables of the Flink test in its cleanup.
 
-Skipping a suite: `SKIP_SPARK=1`, `SKIP_FLINK=1`, `SKIP_ICEBERG=1` and `SKIP_TRINO=1`. The Spark
-test is skipped automatically when `spark-submit` is not available, the Trino test is skipped with
-the Flink test, it joins the tables of it. `KEEP_STACK=1` keeps the stack running after the test.
+Skipping a suite: `SKIP_SPARK=1`, `SKIP_FLINK=1`, `SKIP_ICEBERG=1`, `SKIP_TRINO=1` and
+`SKIP_DUCKDB=1`. The Spark test is skipped automatically when `spark-submit` is not available, the
+Trino test is skipped with the Flink test, it joins the tables of it. `KEEP_STACK=1` keeps the
+stack running after the test.
 
 The same tests run on every push and pull request, see `.github/workflows/e2e.yml`. The jars of the
 clients (~200 MB) are cached between the runs, so a run does not download them from Maven Central,
