@@ -33,6 +33,77 @@ The server reads the version out of the properties of the request, in
 The default of `formatVersion(properties)` is **2**, the same default as the Iceberg runtime of
 the server (Iceberg 1.11.0, `TableMetadata.DEFAULT_TABLE_FORMAT_VERSION = 2`).
 
+## the versions of Iceberg
+
+The version of a table is the version of the **table format**, and the format has versions of its
+own. The runtime of the server (Iceberg 1.11.0) and the runtimes of the clients (Iceberg 1.12.0)
+both know them up to the version 4:
+
+| the version | what it adds |
+| --- | --- |
+| **v1** | the first format of Iceberg: the data files and the schema, no snapshots and no deletes |
+| **v2** | the snapshots, the row level deletes and the sequence numbers |
+| **v3** | the row lineage: a row keeps its id when it is rewritten |
+| **v4** | the manifest files in Parquet instead of Avro, the location of the table optional in the metadata |
+
+The runtime of Iceberg names them in `org.apache.iceberg.TableMetadata`:
+
+```java
+  static final int DEFAULT_TABLE_FORMAT_VERSION = 2;
+  static final int SUPPORTED_TABLE_FORMAT_VERSION = 4;
+  static final int MIN_FORMAT_VERSION_ROW_LINEAGE = 3;
+  static final int MIN_FORMAT_VERSION_PARQUET_MANIFESTS = 4;
+  static final int MIN_FORMAT_VERSION_OPTIONAL_LOCATION = 4;
+```
+
+The runtime of Iceberg checks the version in two places, and both of them stop at 4. The upgrade of
+a table:
+
+```java
+  // TableMetadata.Builder#upgradeFormatVersion
+  Preconditions.checkArgument(
+      newFormatVersion <= SUPPORTED_TABLE_FORMAT_VERSION,
+      "Cannot upgrade table to unsupported format version: v%s (supported: v%s)",
+      newFormatVersion,
+      SUPPORTED_TABLE_FORMAT_VERSION);
+```
+
+The reading of a metadata file:
+
+```java
+  // TableMetadataParser
+  Preconditions.checkArgument(
+      formatVersion <= TableMetadata.SUPPORTED_TABLE_FORMAT_VERSION,
+      "Cannot read unsupported version %s",
+      formatVersion);
+```
+
+The two changes of the version 4 are in the code of the runtime. The manifest files of a v4 table
+are written in Parquet, the ones of the older tables in Avro:
+
+```java
+  // SnapshotProducer
+  this.manifestFormat =
+      ops.current().formatVersion() >= TableMetadata.MIN_FORMAT_VERSION_PARQUET_MANIFESTS
+          ? FileFormat.PARQUET
+          : FileFormat.AVRO;
+```
+
+The location of the table is required in the metadata of v1 to v3 and optional in the metadata of
+v4:
+
+```java
+  // TableMetadataParser
+  String location =
+      formatVersion >= TableMetadata.MIN_FORMAT_VERSION_OPTIONAL_LOCATION
+          ? JsonUtil.getStringOrNull(LOCATION, node)
+          : JsonUtil.getString(LOCATION, node);
+```
+
+The limit of Gravitino (3) is therefore below the limit of Iceberg (4): [the server refuses the
+version 4 on the create path](#what-the-server-does-with-it) and [lets it through on the commit
+path](#a-client-can-go-past-the-limit-of-the-server).
+
 ## what the four clients send
 
 The requests below are the ones the clients of the end-to-end test send, they were read with a
@@ -67,9 +138,9 @@ answers of `POST /v1/{prefix}/namespaces/{ns}/tables`:
 | `"format-version": "x"` | 400 `Invalid format-version 'x': must be an integer` |
 
 The limit of 3 is the one of Gravitino (`MAX_FORMAT_VERSION = 3`), it is lower than the limit of
-the Iceberg runtime of the server (Iceberg 1.11.0 knows the versions up to 4). It is also the limit
-of this path only, [a client can go past the limit of the
-server](#a-client-can-go-past-the-limit-of-the-server).
+the Iceberg runtime of the server (Iceberg 1.11.0 knows the versions up to 4, [the versions of
+Iceberg](#the-versions-of-iceberg)). It is also the limit of this path only, [a client can go past
+the limit of the server](#a-client-can-go-past-the-limit-of-the-server).
 
 The version is not stored as a property of the table, it is a field of its metadata:
 
@@ -113,9 +184,10 @@ The answer is 200, and the metadata file of the table in the object store says `
 afterwards. A client can therefore end up with a v4 table, although it cannot create one: the
 check of `IcebergCatalogWrapper` is not on the path that writes the metadata.
 
-The runtime of the server knows the versions up to 4 (Iceberg 1.11.0), so the v4 table it writes
-is a table it can read itself. The Iceberg runtime of the clients knows them too, the limit of
-Gravitino is lower than the limit of Iceberg.
+The runtime of the server knows the versions up to 4 (Iceberg 1.11.0, [the versions of
+Iceberg](#the-versions-of-iceberg)), so the v4 table it writes is a table it can read itself. The
+Iceberg runtime of the clients knows them too, the limit of Gravitino is lower than the limit of
+Iceberg.
 
 ## the four clients and the versions they read
 
