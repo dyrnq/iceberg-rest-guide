@@ -19,6 +19,9 @@ store and its own object store.
 - **Four clients, one protocol.** Flink, Spark, Trino and DuckDB address the catalog and reach the
   object store in four different ways, and all of them join the two catalogs:
   [the four clients compared](docs/clients.md#the-four-clients-compared).
+- **Who decides the version of a table.** The version is a table property, not a field of the
+  protocol, so the server takes it from the request: two of the clients name it, the other two
+  leave it to the server: [the format version of the tables](docs/format-version.md).
 - **The end-to-end test that proves it.** The REST surface, the concurrency, the four clients and
   the object stores: [the end-to-end test](docs/e2e.md).
 
@@ -149,4 +152,5 @@ files survive a restart of the container.
 | --- | --- |
 | [docs/clients.md](docs/clients.md) | the client configuration, the DuckDB client and the four clients compared |
 | [docs/rest-api.md](docs/rest-api.md) | the REST surface of the server and the commit endpoint |
+| [docs/format-version.md](docs/format-version.md) | the format version of the tables and who decides it |
 | [docs/e2e.md](docs/e2e.md) | the suites of the end-to-end test and what every one of them checks |

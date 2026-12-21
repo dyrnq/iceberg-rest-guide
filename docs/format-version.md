@@ -1,0 +1,111 @@
+# the format version of the tables
+
+Every table of the stack is an Iceberg table of the **v2** format. The interesting part is not
+the result but **who decided it**, because the four clients do not agree on that: for two of them
+the server decides, for the other two the client does.
+
+[the README](../README.md) — the paths of this page are relative to the root of the repository.
+
+## the version is a property, not a field of the protocol
+
+The create table request of the Iceberg REST specification has no field for the format version.
+The version travels as an ordinary **table property**, `format-version`, and the table is built
+by whoever owns the metadata:
+
+| the request | who builds the metadata | who decides the version |
+| --- | --- | --- |
+| `stage-create: false` | the server, it creates the table with the schema, the spec, the location and the properties of the request | the server, unless the request names a version |
+| `stage-create: true` | the client, it stages the metadata and commits it later | the client, it names the version in the properties |
+
+The server reads the version out of the properties of the request, in
+`org.apache.gravitino.iceberg.common.ops.IcebergCatalogWrapper`:
+
+```java
+  private static final int MIN_FORMAT_VERSION = 1;
+  private static final int MAX_FORMAT_VERSION = 3;
+
+  static void validateTableDefinition(Schema schema, Map<String, String> properties) {
+    int formatVersion = formatVersion(properties);
+    ...
+  }
+```
+
+The default of `formatVersion(properties)` is **2**, the same default as the Iceberg runtime of
+the server (Iceberg 1.11.0, `TableMetadata.DEFAULT_TABLE_FORMAT_VERSION = 2`).
+
+## what the four clients send
+
+The requests below are the ones the clients of the end-to-end test send, they were read with a
+logging proxy in front of the server (see [how the findings were made](#how-the-findings-were-made)):
+
+| client | the request | the version |
+| --- | --- | --- |
+| **Flink** | `{"name":"foo_table",...,"properties":{},"stage-create":false}` | the server decides, the client says nothing |
+| **Spark** | `{"name":"foo_table",...,"properties":{"owner":"spark"},"stage-create":false}` | the server decides, the client says nothing |
+| **Trino** | `{"name":"trino_table","location":"s3://...","properties":{"write.format.default":"PARQUET","format-version":"2",...},"stage-create":true}` | the client decides, it asks for **v2** |
+| **DuckDB** | `{"stage-create":true,"name":"ddb_table",...,"properties":{"format-version":"2","write.parquet.shred-variants":"true"}}` | the client decides, it asks for **v2** |
+| the REST suites | `{"name": "e2e_table_foo", "schema": {...}, "partition-spec": {...}, "stage-create": false}` | the server decides, the client says nothing |
+
+Flink and Spark use the Iceberg Java client, and the class that builds the request
+(`org.apache.iceberg.rest.RESTSessionCatalog`) does not know the format version at all: it sends
+the schema, the spec, the location and the properties, and the server builds the metadata.
+Trino and DuckDB write the protocol themselves, they name the version in the properties and they
+stage the metadata.
+
+## what the server does with it
+
+The server takes the version of the request as it is, it does not have a policy of its own. The
+answers of `POST /v1/{prefix}/namespaces/{ns}/tables`:
+
+| the properties of the request | the answer |
+| --- | --- |
+| no `format-version` | the table is **v2**, the default of the server |
+| `"format-version": "1"` | the table is **v1** |
+| `"format-version": "2"` | the table is **v2** |
+| `"format-version": "3"` | the table is **v3** |
+| `"format-version": "4"` | 400 `Unsupported format-version 4: must be between 1 and 3` |
+| `"format-version": "x"` | 400 `Invalid format-version 'x': must be an integer` |
+
+The limit of 3 is the one of Gravitino (`MAX_FORMAT_VERSION = 3`), it is lower than the limit of
+the Iceberg runtime of the server (Iceberg 1.11.0 knows the versions up to 4).
+
+The version is not stored as a property of the table, it is a field of its metadata:
+
+```json
+{"format-version":2,"table-uuid":"21aa4a6b-...","location":"s3://warehouse/foo/foo_table",...}
+```
+
+Every table of the stack is a v2 table: the tables of the Flink and the Spark suite, the table of
+the Trino suite, the tables of the DuckDB suite and the tables that the REST suites create over
+the protocol. The difference is not visible in the metadata, it is visible in the request.
+
+## the commits do not change the version
+
+A write does not touch the version. The client writes the data files and the manifest list into
+the object store and sends the commit to the server, the server applies the updates and writes the
+new metadata:
+
+```json
+{"requirements":[{"type":"assert-table-uuid","uuid":"b4db7570-..."},
+                  {"type":"assert-ref-snapshot-id","ref":"main","snapshot-id":null}],
+ "updates":[{"action":"add-snapshot","snapshot":{...}},
+            {"action":"set-snapshot-ref","ref-name":"main","type":"branch","snapshot-id":818085800915778268}]}
+```
+
+The version only goes up, and only when a client asks for it with the `upgrade-format-version`
+update action, the server knows it (see [the commit
+endpoint](rest-api.md#the-commit-endpoint)).
+
+## how the findings were made
+
+Three ways, all of them against the stack of the end-to-end test:
+
+- **the requests**: a logging reverse proxy in front of the server. It forwards the requests and
+  writes their bodies to a file, the clients of the test point at it. The create table request of
+  a client is the first thing that shows whether the client names the version.
+- **the metadata**: the metadata file of every table of the stack is in the object store, it holds
+  the `format-version` and the properties of the table. The tables of the four clients are all
+  v2, the file of each of them says so.
+- **the probes**: a create table request over the REST API with a `format-version` property, the
+  answer of the server and the metadata of the table that comes back tell whether the server
+  honors the version of the client.

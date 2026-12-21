@@ -136,3 +136,6 @@ What the comparison shows:
   runtime, but it fights with its own side: the global and deprecated S3 settings, the secret that
   has to be scoped to a path, the extension that has to be pinned to a version. The other three
   clients only have to know the properties of their engine.
+
+The one thing the four clients do not agree on is the version of the tables they create, [the
+format version of the tables](format-version.md) has the details.
