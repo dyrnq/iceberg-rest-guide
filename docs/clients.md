@@ -50,31 +50,41 @@ ATTACH 'foo' AS foo (TYPE ICEBERG, URI 'http://gravitino-iceberg-rest:9001/icebe
                      AUTHORIZATION_TYPE 'none', ACCESS_DELEGATION_MODE 'none');
 ```
 
-The object store is reached with the S3 settings of the client. They are global and they are
-deprecated in DuckDB 2.0, the Iceberg extension reads them anyway: **a secret with an endpoint is
-not used by the extension**, the request would go to AWS. The endpoint is the host and the port
-**without a scheme**, DuckDB builds the URL of the request out of it:
+The object store is reached with a secret of the client. The settings of the S3 of DuckDB are
+deprecated in 2.0, a secret is the way to go: the keys of a secret are not the settings of the
+client and a secret can be scoped to a path. The endpoint is the host and the port **without a
+scheme**, DuckDB builds the URL of the request out of it, and the URL style is `path`: with the
+default (`vhost`) the bucket goes into the host of the request and the object store does not find
+it.
 
 ```sql
-SET s3_access_key_id = '...';
-SET s3_secret_access_key = '...';
-SET s3_region = 'us-east-1';
-SET s3_url_style = 'path';
-SET s3_use_ssl = false;
-SET s3_endpoint = 'foo-silo:9000';
+CREATE TEMPORARY SECRET foo_s3 (TYPE s3, KEY_ID '...', SECRET '...', ENDPOINT 'foo-silo:9000',
+                                USE_SSL false, URL_STYLE 'path', REGION 'us-east-1',
+                                SCOPE 's3://warehouse/');
 ```
 
-The settings are global, so the two catalogs of the stack, that have two object stores, need a
-second one. A secret that is scoped to the path of the namespace of the second catalog solves it:
-the most specific scope wins over the global settings for that path.
+The two catalogs of the stack have two object stores and they share the prefix `s3://warehouse/`,
+the namespaces of a catalog are the directories below it. A secret that is scoped to the path of
+the namespace of the second catalog solves it: the most specific scope wins over the scope of the
+foo catalog for that path.
 
 ```sql
-CREATE SECRET (TYPE s3, KEY_ID '...', SECRET '...', ENDPOINT 'bar-silo:9000',
-               USE_SSL false, REGION 'us-east-1', SCOPE 's3://warehouse/ddb_bar/');
+CREATE TEMPORARY SECRET bar_s3 (TYPE s3, KEY_ID '...', SECRET '...', ENDPOINT 'bar-silo:9000',
+                                USE_SSL false, URL_STYLE 'path', REGION 'us-east-1',
+                                SCOPE 's3://warehouse/ddb_bar/');
 ```
 
 The namespaces of the two catalogs have different names for that reason: the scope of the secret
 is a path.
+
+The secret is temporary, the keys of the client do not land in the file of the secrets of DuckDB.
+Three things about it are not in the documentation of the secret, the test found them:
+
+| the thing | what it does |
+| --- | --- |
+| the endpoint | the URL of the request is built out of it, the host and the port without a scheme |
+| the URL style `path` | the bucket is in the path of the request, with the default (`vhost`) it is in the host of it and the object store answers `NoSuchBucket` |
+| the scope | the secret is the one of the paths below it, a secret without a scope is the one of every path |
 
 What the extension of DuckDB does not do:
 
@@ -98,7 +108,7 @@ tables.
 | | Flink 2.3 | Spark 4.1 | Trino 484 | DuckDB 2.0.1 |
 | --- | --- | --- | --- | --- |
 | the catalog is selected by | the `prefix` | the `prefix` | the `warehouse` and the `prefix` | the name of the attach |
-| the object store is reached with | the S3 settings of the client | the S3 settings of the client | its own S3 filesystem | the global S3 settings of the client |
+| the object store is reached with | the S3 settings of the client | the S3 settings of the client | its own S3 filesystem | a secret of the client |
 | the file IO | the `io-impl` of the client | the `io-impl` of the client | its own | its own |
 | a write | yes | yes | yes | yes, copy on write |
 | a partitioned table | yes | yes | yes | yes |
