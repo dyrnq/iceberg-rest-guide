@@ -15,12 +15,14 @@
 #      evolution, snapshots, time travel and views
 #   8. runs the Trino test (e2e/trino/trino_e2e.sql), a federated engine that
 #      queries both catalogs of the stack with one query
-#   9. runs the DuckDB test (e2e/duckdb/duckdb_e2e.sql), the lightest of the
-#      clients: a single binary, no cluster
-#  10. runs the Spark test (e2e/spark/spark_e2e.py), a port of
+#   9. runs the Spark test (e2e/spark/spark_e2e.py), a port of
 #      spark-scala-example/src/main/scala/sample/IcebergRestMultiSupportSimple.scala
-#  11. verifies that every catalog wrote its data into its own object store
-#  12. tears the stack down again
+#  10. runs the property checks (e2e/properties_e2e.py): the version of a
+#      table, its file format and its compression codec
+#  11. runs the DuckDB test (e2e/duckdb/duckdb_e2e.sql), the lightest of the
+#      clients: a single binary, no cluster
+#  12. verifies that every catalog wrote its data into its own object store
+#  13. tears the stack down again
 #
 # Every suite runs even when a previous one failed, the exit code tells whether
 # all of them succeeded.
@@ -35,6 +37,7 @@
 #   SKIP_SPARK=1         skip the Spark test
 #   SKIP_FLINK=1         skip the Flink test
 #   SKIP_ICEBERG=1       skip the Iceberg feature test
+#   SKIP_PROPERTIES=1    skip the property test
 #   SKIP_TRINO=1         skip the Trino test
 #   SKIP_DUCKDB=1        skip the DuckDB test
 #
@@ -79,6 +82,7 @@ KEEP_STACK="${KEEP_STACK:-0}"
 SKIP_SPARK="${SKIP_SPARK:-0}"
 SKIP_FLINK="${SKIP_FLINK:-0}"
 SKIP_ICEBERG="${SKIP_ICEBERG:-0}"
+SKIP_PROPERTIES="${SKIP_PROPERTIES:-0}"
 SKIP_TRINO="${SKIP_TRINO:-0}"
 SKIP_DUCKDB="${SKIP_DUCKDB:-0}"
 
@@ -385,6 +389,57 @@ duckdb_test() {
       return 1
     fi
   done
+
+  # The table of the version 4: the property suite upgraded it with the commit
+  # endpoint, the create path of the server would have refused it. The
+  # extension of DuckDB stops at the version 3, the run has to fail.
+  if [ "${SKIP_PROPERTIES}" != "1" ]; then
+    output="$(duckdb_run "${jar_dir}" "${sql_dir}/duckdb_v4.sql")"
+    rc=$?
+    echo "${output}"
+    if [ "${rc}" = "0" ]; then
+      echo "the DuckDB client read the table of the version 4" >&2
+      return 1
+    fi
+    if ! grep -q "format-version 4 is not supported" <<< "${output}"; then
+      echo "the DuckDB client did not refuse the table of the version 4" >&2
+      return 1
+    fi
+    echo "  ok   - the DuckDB client refuses the table of the version 4"
+  fi
+
+  # The table in avro: the Spark client wrote it, the extension of DuckDB reads
+  # parquet and nothing else. The run has to fail.
+  if [ "${SKIP_SPARK}" != "1" ]; then
+    output="$(duckdb_run "${jar_dir}" "${sql_dir}/duckdb_avro.sql")"
+    rc=$?
+    echo "${output}"
+    if [ "${rc}" = "0" ]; then
+      echo "the DuckDB client read the table in avro" >&2
+      return 1
+    fi
+    if ! grep -q "only supports 'parquet'" <<< "${output}"; then
+      echo "the DuckDB client did not refuse the table in avro" >&2
+      return 1
+    fi
+    echo "  ok   - the DuckDB client refuses the table in avro"
+  fi
+
+  # The codec of the file the Spark client wrote: the footer of the parquet
+  # file names the compression of its column chunks.
+  if [ "${SKIP_SPARK}" != "1" ]; then
+    output="$(duckdb_run "${jar_dir}" "${sql_dir}/duckdb_codec.sql")"
+    rc=$?
+    echo "${output}"
+    if [ "${rc}" != "0" ]; then
+      echo "the DuckDB client failed" >&2
+      return 1
+    fi
+    if ! grep -q "E2E_DUCKDB_CODEC=GZIP" <<< "${output}"; then
+      echo "the DuckDB client did not read the gzip codec of the file" >&2
+      return 1
+    fi
+  fi
 }
 
 spark_test() {
@@ -665,6 +720,25 @@ object_store_test() {
       return 1
     fi
   fi
+
+  # The Spark suite writes a table in avro and a table with the gzip codec: the
+  # format and the codec of a table are the properties of it, the client
+  # decides them and the object store holds what the client wrote.
+  if [ "${SKIP_SPARK}" != "1" ]; then
+    if ! grep -q "spark_avro_table/data/.*\.avro" <<< "${foo_objects}"; then
+      echo "the avro file of the Spark suite is missing in foo-silo" >&2
+      return 1
+    fi
+    if ! grep -q "spark_gzip_table/data/.*\.parquet" <<< "${foo_objects}"; then
+      echo "the parquet file of the Spark suite is missing in foo-silo" >&2
+      return 1
+    fi
+    if grep -q "spark_props" <<< "${bar_objects}"; then
+      echo "the data of the foo catalog leaked into bar-silo" >&2
+      return 1
+    fi
+  fi
+
   echo "  ok   - every catalog wrote into its own object store"
 }
 
@@ -824,19 +898,36 @@ else
     "E2E_TRINO_WRITE_ROWS=3" "music_3"
 fi
 
-# The DuckDB test writes its own data into the two catalogs and joins them, it
-# does not need the tables of the other suites. It is the lightest of the
-# clients: a single binary, no cluster.
-if [ "${SKIP_DUCKDB}" = "1" ]; then
-  echo "==> skipping the DuckDB end-to-end test (SKIP_DUCKDB=1)"
-else
-  run_step "DuckDB multi catalog end-to-end test" duckdb_test "${jar_dir}"
-fi
-
+# The Spark test runs after the Trino test: the Trino test joins the tables the
+# Flink job wrote, the Spark test drops them at the end of its run. It writes a
+# table of the version 3, a table in avro and a table with the gzip codec, the
+# property suite and the DuckDB suite read them.
 if [ "${SKIP_SPARK}" = "1" ]; then
   echo "==> skipping the Spark end-to-end test (SKIP_SPARK=1)"
 else
   run_step "Spark end-to-end test" spark_test "${jar_dir}"
+fi
+
+# The property suite checks the version of a table, its file format and its
+# compression codec: the server checks the version on the create path and does
+# not check it on the commit path, it stores the format and the codec as they
+# are. It runs after the Spark suite, it checks the tables the Spark client
+# wrote, and it leaves a table of the version 4 behind for the DuckDB suite.
+if [ "${SKIP_PROPERTIES}" = "1" ]; then
+  echo "==> skipping the property end-to-end test (SKIP_PROPERTIES=1)"
+else
+  run_step "table property end-to-end test" python3 e2e/properties_e2e.py
+fi
+
+# The DuckDB test writes its own data into the two catalogs and joins them, it
+# does not need the tables of the other suites for that. It is the lightest of
+# the clients: a single binary, no cluster. It reads the tables of the other
+# suites as well: the table of the version 4 and the table in avro it refuses,
+# the file with the gzip codec it reads.
+if [ "${SKIP_DUCKDB}" = "1" ]; then
+  echo "==> skipping the DuckDB end-to-end test (SKIP_DUCKDB=1)"
+else
+  run_step "DuckDB multi catalog end-to-end test" duckdb_test "${jar_dir}"
 fi
 
 run_step "object store isolation" object_store_test

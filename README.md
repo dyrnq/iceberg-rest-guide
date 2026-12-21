@@ -25,8 +25,9 @@ store and its own object store.
 - **The format of the files is the business of the client.** The file format and the compression
   codec are table properties too, the server stores them without a check:
   [the file format and the codec](docs/file-format.md).
-- **The end-to-end test that proves it.** The REST surface, the concurrency, the four clients and
-  the object stores: [the end-to-end test](docs/e2e.md).
+- **The end-to-end test that proves it.** The REST surface, the concurrency, the four clients, the
+  version and the format of the tables and the object stores:
+  [the end-to-end test](docs/e2e.md).
 
 ## credentials
 

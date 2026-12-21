@@ -30,13 +30,18 @@ TABLES = {
             ("ddb_foo", "ddb_table"), ("ddb_foo", "ddb_part"),
             ("foo", "foo_table"), ("foo", "bar_table"),
             ("foo", "spark_feature_table"), ("foo_feature", "flink_feature_table"),
-            ("trino_ns", "trino_table")],
+            ("trino_ns", "trino_table"),
+            ("spark_props", "spark_v3_table"), ("spark_props", "spark_avro_table"),
+            ("spark_props", "spark_gzip_table"),
+            ("e2e_prop", "e2e_prop_ver_foo"), ("e2e_prop", "e2e_prop_fmt_foo"),
+            ("e2e_prop", "e2e_prop_v4")],
     "bar": [("e2e_db", "e2e_table_bar"), ("e2e_db", "e2e_cap_bar"),
             ("e2e_conf", "e2e_conf_reg_bar"), ("e2e_conf", "e2e_conf_renamed_bar"),
             ("e2e_conf", "e2e_conf_bar"),
             ("e2e_conc", "e2e_conc_bar"),
             ("ddb_bar", "ddb_table"),
-            ("bar", "bar_table"), ("bar", "foo_table")],
+            ("bar", "bar_table"), ("bar", "foo_table"),
+            ("e2e_prop", "e2e_prop_ver_bar"), ("e2e_prop", "e2e_prop_fmt_bar")],
 }
 
 # the views the suites create, the registered view comes first as well
@@ -50,8 +55,8 @@ VIEWS = {
 # the namespaces the suites create
 NAMESPACES = {
     "foo": ["e2e_db", "e2e_conf", "e2e_conc", "ddb_foo", "foo", "bar", "foo_feature",
-            "trino_ns"],
-    "bar": ["e2e_db", "e2e_conf", "e2e_conc", "ddb_bar", "foo", "bar"],
+            "trino_ns", "spark_props", "e2e_prop"],
+    "bar": ["e2e_db", "e2e_conf", "e2e_conc", "ddb_bar", "foo", "bar", "e2e_prop"],
 }
 
 

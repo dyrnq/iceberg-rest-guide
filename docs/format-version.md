@@ -144,6 +144,18 @@ path: `Unsupported format-version 4: must be between 1 and 3`.
 So a client can put the stack into a state that the lightest of the four clients cannot read: the
 v4 table is a valid Iceberg table for three of them, but the extension of DuckDB stops at v3.
 
+## the end-to-end test
+
+`e2e/properties_e2e.py` checks the tables of this page over the REST protocol: the version on the
+create path (the versions 1, 2 and 3 are accepted, the version 4 and a version that is not a
+number are refused, the default of the server is 2) and the version on the commit path (the
+upgrade to the version 3 and to the version 4 is applied, the server does not check it).
+
+The table of the version 4 is left behind on purpose, the DuckDB suite reads it and checks that
+the extension of the client refuses it. `e2e/spark/spark_e2e.py` writes a table of the version 3
+with the Spark client and reads it back, the property suite checks that the server stored the
+version 3 in the metadata of the table.
+
 ## how the findings were made
 
 Three ways, all of them against the stack of the end-to-end test:
